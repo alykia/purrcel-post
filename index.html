@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <title>Purrcel Post</title>
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta name="theme-color" content="#ffe3c4" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="Purrcel Post" />
+    <link rel="stylesheet" href="/web/style.css" />
+</head>
+<body>
+    <div id="app">
+        <header id="top">
+            <button id="btnLevels" class="iconBtn" title="Levels" aria-label="Levels"></button>
+            <div id="title">
+                <small id="levelNum">Level 1</small>
+                <b id="levelName">First Parcel</b>
+            </div>
+            <button id="btnSound" class="iconBtn" title="Sound" aria-label="Sound"></button>
+        </header>
+
+        <!-- The order: which cat comes in, what each box wants -->
+        <section id="order" aria-label="Delivery order"></section>
+        <div id="hint"></div>
+
+        <main id="boardWrap">
+            <canvas id="board"></canvas>
+            <div id="toolbar" class="hidden"></div>
+        </main>
+
+        <footer id="bottom">
+            <!-- Failure message: covers the tray (not needed while a result shows) -->
+            <div id="banner" class="hidden">
+                <div class="bannerText">
+                    <b id="bannerMsg">Wrong cat. Still adorable.</b>
+                    <small>Your machines are still where you left them.</small>
+                </div>
+                <button id="btnRetry" class="pill">Try again</button>
+            </div>
+            <div id="tray" aria-label="Machines"></div>
+            <div id="controls">
+                <button id="btnUndo" class="ctl" title="Undo (Ctrl+Z)"><span></span><small>Undo</small></button>
+                <button id="btnReset" class="ctl" title="Clear the board"><span></span><small>Reset</small></button>
+                <button id="btnPlay" class="play" title="Play (Space)"><span></span><b>PLAY</b></button>
+                <button id="btnSpeed" class="ctl" title="Playback speed"><span class="speedLbl">1×</span><small>Speed</small></button>
+            </div>
+        </footer>
+
+        <!-- Level complete -->
+        <div id="win" class="modal hidden">
+            <div class="card winCard">
+                <div class="stamps"><i></i><i></i><i></i></div>
+                <h2 id="winTitle">Delivered!</h2>
+                <p id="winSub">5 stars from a very happy customer.</p>
+                <div class="row">
+                    <button id="btnReplay" class="pill ghost">Replay</button>
+                    <button id="btnNext" class="pill big">Next level</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Level select -->
+        <div id="levels" class="modal hidden">
+            <div class="card levelsCard">
+                <div class="levelsHead">
+                    <h2>Purrcel Post</h2>
+                    <button id="btnCloseLevels" class="iconBtn" aria-label="Close"></button>
+                </div>
+                <p class="tagline">Silly cats. Sillier machines. Every parcel delivered.</p>
+                <div id="levelGrid"></div>
+            </div>
+        </div>
+
+        <canvas id="ghost"></canvas>
+    </div>
+    <script type="module" src="/web/main.ts"></script>
+</body>
+</html>

@@ -1,0 +1,114 @@
+/**
+ * DATA_Components
+ * ---------------
+ * The machines a player can place, and the timing of everything that happens on the board.
+ * Behaviour lives in SIM_Run; this file only says what each machine is and how it is set up.
+ *
+ * Rule of thumb shown to players: machines with ARROWS send cats where the arrows point,
+ * no matter where the cat came from. Machines without arrows keep the cat's direction.
+ */
+import { CatColor } from './DATA_Cats';
+import { Dir } from './SIM_Types';
+
+export type ComponentType = 'redirector' | 'launcher' | 'paint' | 'chonk' | 'copycat';
+
+export interface ComponentDef {
+    type: ComponentType;
+    name: string;
+    /** One short line for the tray / tooltip. */
+    blurb: string;
+    /** Number of distinct orientations (4 = any direction, 2 = horizontal / vertical, 0 = none). */
+    rotations: 0 | 2 | 4;
+    /** Has a colour setting (paint machine). */
+    colorable: boolean;
+    /** Tray card accent colour. */
+    accent: string;
+}
+
+export const COMPONENTS: Record<ComponentType, ComponentDef> = {
+    redirector: {
+        type: 'redirector',
+        name: 'Slide',
+        blurb: 'Cats slide out where the arrow points.',
+        rotations: 4,
+        colorable: false,
+        accent: '#7fd6c2',
+    },
+    launcher: {
+        type: 'launcher',
+        name: 'Paw Launcher',
+        blurb: 'BOP! Flies the cat 3 tiles over anything.',
+        rotations: 4,
+        colorable: false,
+        accent: '#ff9db0',
+    },
+    paint: {
+        type: 'paint',
+        name: 'Paint Booth',
+        blurb: 'Changes fur colour. Tap it to pick a colour.',
+        rotations: 0,
+        colorable: true,
+        accent: '#ffcf6b',
+    },
+    chonk: {
+        type: 'chonk',
+        name: 'Chonk Machine',
+        blurb: 'Makes the cat one size bigger.',
+        rotations: 0,
+        colorable: false,
+        accent: '#b9a4ff',
+    },
+    copycat: {
+        type: 'copycat',
+        name: 'Copycat',
+        blurb: 'One cat in, two identical cats out (along the arrows).',
+        rotations: 2,
+        colorable: false,
+        accent: '#8ec5ff',
+    },
+};
+
+export const COMPONENT_ORDER: ComponentType[] = ['redirector', 'launcher', 'paint', 'chonk', 'copycat'];
+
+/** A machine on the board. `dir` is ignored by machines without arrows. */
+export interface Placement {
+    type: ComponentType;
+    x: number;
+    y: number;
+    dir: Dir;
+    color?: CatColor;
+    /** Part of the level: cannot be moved, rotated or removed. */
+    fixed?: boolean;
+}
+
+/** Tiles a launched cat flies (it lands exactly this many tiles away). */
+export const LAUNCH_DISTANCE = 3;
+
+/** Max cats alive at once; a Copycat past this jams and lets the cat through uncopied. */
+export const MAX_CATS = 12;
+
+/** A cat still walking after this many ticks is going in circles. */
+export const MAX_TICKS = 70;
+
+/**
+ * Timing in ticks (1 tick = one tile of walking). The view turns ticks into seconds
+ * (TICK_SECONDS in web/game.ts) and the speed button scales that.
+ */
+export const TIMING = {
+    walk: 1,
+    launchWindup: 0.5,
+    flight: 1.35,
+    paint: 0.75,
+    chonk: 0.9,
+    copy: 1.0,
+    boxHop: 0.55,
+    bump: 0.7,
+    splash: 0.8,
+    /** Ticks between cats queued at the same door. */
+    doorGap: 2.5,
+};
+
+/** The copycat's two exits for its orientation (0 = left / right, 1 = up / down). */
+export function copyExits(dir: Dir): [Dir, Dir] {
+    return dir % 2 === 0 ? [0, 2] : [1, 3];
+}
