@@ -7,14 +7,16 @@
  * identical every time it is played.
  *
  * Levels 1-12 introduce all nine machines quickly, one per level, each with a one-line hint.
- * 13-49 mix those machines (with easy "spectacle" breathers), 50 is the finale. Reference
+ * 13-49 mix those machines (with easy "spectacle" breathers), 50 is the finale. Start spots are
+ * introduced gently: 14 is the first cat on a cushion inside the board, 20 the first level with
+ * two start spots, 32 and 44 build on them. Reference
  * solutions are hidden: they are only used for validation and the optional hints.
  *
  * Edit / duplicate a level: copy its object, change it, then run `npm.cmd test` (validates every
  * level with the real simulation) or `npx tsx tools/levels.ts --level N --solve`.
  */
 import { CAMPAIGN_GEN } from './DATA_CampaignGen';
-import { cat, D, L, LevelDef, R, U, W } from './DATA_Levels';
+import { cat, D, door, L, LevelDef, pad, R, U, W } from './DATA_Levels';
 
 /** Levels written by hand (intro, finale and a few favourites). */
 export const HAND_LEVELS: LevelDef[] = [
@@ -56,7 +58,7 @@ export const HAND_LEVELS: LevelDef[] = [
     {
         id: 3,
         name: 'Orange Is the New Cat',
-        hint: 'Paint that cat orange.',
+        hint: 'Pick a colour for your kitty!',
         difficulty: 'easy',
         layout: [
             '. . . . .', //
@@ -67,7 +69,7 @@ export const HAND_LEVELS: LevelDef[] = [
         ],
         doors: [{ side: 'top', at: 2, cats: [cat('white', 'medium')] }],
         boxes: [{ id: 'A', wants: [W('orange', 'medium')] }],
-        tray: [{ type: 'paint', count: 1, color: 'orange' }],
+        tray: [{ type: 'paint', count: 1 }],
         solution: [{ type: 'paint', x: 2, y: 2, dir: R, color: 'orange' }],
     },
     {
@@ -103,7 +105,7 @@ export const HAND_LEVELS: LevelDef[] = [
         boxes: [{ id: 'A', wants: [W('orange', 'large')] }],
         tray: [
             { type: 'redirector', count: 1, dir: R },
-            { type: 'paint', count: 1, color: 'black' },
+            { type: 'paint', count: 1 },
             { type: 'chonk', count: 1 },
         ],
         solution: [
@@ -174,7 +176,7 @@ export const HAND_LEVELS: LevelDef[] = [
         ],
         tray: [
             { type: 'copycat', count: 1, dir: R },
-            { type: 'paint', count: 1, color: 'black' },
+            { type: 'paint', count: 1 },
         ],
         solution: [
             { type: 'copycat', x: 2, y: 3, dir: R },
@@ -282,7 +284,7 @@ export const HAND_LEVELS: LevelDef[] = [
         boxes: [{ id: 'A', wants: [W('orange', 'large')] }],
         tray: [
             { type: 'redirector', count: 3, dir: D },
-            { type: 'paint', count: 1, color: 'orange' },
+            { type: 'paint', count: 1 },
             { type: 'chonk', count: 1 },
         ],
         fixed: [{ type: 'launcher', x: 3, y: 3, dir: D, fixed: true }],
@@ -344,7 +346,7 @@ export const HAND_LEVELS: LevelDef[] = [
             { type: 'redirector', count: 1, dir: D },
             { type: 'launcher', count: 2, dir: D },
             { type: 'copycat', count: 1, dir: R },
-            { type: 'paint', count: 1, color: 'orange' },
+            { type: 'paint', count: 1 },
             { type: 'chonk', count: 1 },
         ],
         solution: [
@@ -381,7 +383,7 @@ export const HAND_LEVELS: LevelDef[] = [
         ],
         tray: [
             { type: 'redirector', count: 2, dir: D },
-            { type: 'paint', count: 2, color: 'orange' },
+            { type: 'paint', count: 2 },
             { type: 'chonk', count: 1 },
             { type: 'smol', count: 1 },
             { type: 'fluff', count: 1 },
@@ -403,6 +405,106 @@ export const HAND_LEVELS: LevelDef[] = [
             { type: 'fluff', x: 2, y: 5, dir: R },
             { type: 'smol', x: 4, y: 5, dir: R },
             { type: 'paint', x: 4, y: 6, dir: R, color: 'black' },
+        ],
+    },
+    // ---------------------------------------------------------------- start spots, gently
+    {
+        id: 14,
+        name: 'Catnap Express',
+        hint: 'This kitty starts on a comfy cushion.',
+        difficulty: 'easy',
+        layout: [
+            '. . . . .', //
+            '. . . . .',
+            '. . . . .',
+            '. # . A .',
+            '. . . . .',
+        ],
+        doors: [pad(1, 1, R, [cat('orange', 'medium')])],
+        boxes: [{ id: 'A', wants: [W('orange', 'medium')] }],
+        tray: [{ type: 'redirector', count: 1, dir: D }],
+        solution: [{ type: 'redirector', x: 3, y: 1, dir: D }],
+    },
+    {
+        id: 20,
+        name: 'Two-Way Traffic',
+        hint: 'Two doors, two kitties, two boxes.',
+        difficulty: 'easy',
+        layout: [
+            '. B . . .', //
+            '. . . . .',
+            '. . . . .',
+            '. . . . .',
+            '. . A . #',
+        ],
+        doors: [door('left', 1, [cat('white', 'medium')]), door('right', 3, [cat('black', 'medium')])],
+        boxes: [
+            { id: 'A', wants: [W('white', 'medium')] },
+            { id: 'B', wants: [W('black', 'medium')] },
+        ],
+        tray: [{ type: 'redirector', count: 2 }],
+        solution: [
+            { type: 'redirector', x: 2, y: 1, dir: D },
+            { type: 'redirector', x: 1, y: 3, dir: U },
+        ],
+    },
+    {
+        id: 32,
+        name: 'Morning Shift',
+        hint: 'One kitty needs more chonk, the other less.',
+        difficulty: 'medium',
+        layout: [
+            '. . . . . .', //
+            '. . . . . .',
+            'B . . # . .',
+            '. . . . . A',
+            '. . . . . .',
+            '. # . . . .',
+        ],
+        doors: [pad(1, 1, R, [cat('orange', 'small')]), pad(4, 4, L, [cat('white', 'large')])],
+        boxes: [
+            { id: 'A', wants: [W('orange', 'medium')] },
+            { id: 'B', wants: [W('white', 'medium')] },
+        ],
+        tray: [
+            { type: 'redirector', count: 2 },
+            { type: 'chonk', count: 1 },
+            { type: 'smol', count: 1 },
+        ],
+        solution: [
+            { type: 'chonk', x: 3, y: 1, dir: R },
+            { type: 'redirector', x: 5, y: 1, dir: D },
+            { type: 'smol', x: 2, y: 4, dir: R },
+            { type: 'redirector', x: 0, y: 4, dir: U },
+        ],
+    },
+    {
+        id: 44,
+        name: 'Catnap Café',
+        hint: 'Three nappers, three orders.',
+        difficulty: 'easy',
+        layout: [
+            '. . . . . . .', //
+            '. . . . . . .',
+            '. . . . . . #',
+            '. . . . . . .',
+            '# . . . . . .',
+            '. A . B . C .',
+        ],
+        doors: [pad(1, 1, D, [cat('white', 'medium')]), pad(3, 1, D, [cat('white', 'medium')]), pad(5, 1, D, [cat('white', 'medium')])],
+        boxes: [
+            { id: 'A', wants: [W('orange', 'medium')] },
+            { id: 'B', wants: [W('black', 'medium')] },
+            { id: 'C', wants: [W('white', 'medium', 1, true)] },
+        ],
+        tray: [
+            { type: 'paint', count: 2 },
+            { type: 'fluff', count: 1 },
+        ],
+        solution: [
+            { type: 'paint', x: 1, y: 3, dir: R, color: 'orange' },
+            { type: 'paint', x: 3, y: 3, dir: R, color: 'black' },
+            { type: 'fluff', x: 5, y: 3, dir: R },
         ],
     },
 ];

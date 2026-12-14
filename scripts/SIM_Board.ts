@@ -23,9 +23,11 @@ export interface BoardDoor extends DoorDef {
     x: number;
     y: number;
     dir: Dir;
-    /** Where the cat waits, just outside the board. */
+    /** Where the cat waits: just outside the board (door), or on the pad tile itself. */
     ox: number;
     oy: number;
+    /** A start pad inside the board (not an edge door). */
+    isPad: boolean;
 }
 
 export class Board {
@@ -68,10 +70,20 @@ export class Board {
         this.boxes.sort((a, b) => a.index - b.index);
         if (this.boxes.length !== level.boxes.length) throw new Error(`Level ${level.id}: a box is missing from the layout`);
         for (const d of level.doors) {
-            const dir = inwardDir(d.side);
-            const x = d.side === 'left' ? 0 : d.side === 'right' ? this.w - 1 : d.at;
-            const y = d.side === 'top' ? 0 : d.side === 'bottom' ? this.h - 1 : d.at;
-            this.doors.push({ ...d, x, y, dir, ox: x - DX[dir], oy: y - DY[dir] });
+            if (d.pad) {
+                // Start pad: the cats sit on the pad (origin) and step onto the tile in front.
+                const dir = d.dir ?? 0;
+                const { x: px, y: py } = d.pad;
+                if (this.tile(px, py) !== 'floor') throw new Error(`Level ${level.id}: start pad at ${px},${py} is not on open floor`);
+                this.doors.push({ ...d, x: px + DX[dir], y: py + DY[dir], dir, ox: px, oy: py, isPad: true });
+                continue;
+            }
+            const side = d.side ?? 'left';
+            const at = d.at ?? 0;
+            const dir = inwardDir(side);
+            const x = side === 'left' ? 0 : side === 'right' ? this.w - 1 : at;
+            const y = side === 'top' ? 0 : side === 'bottom' ? this.h - 1 : at;
+            this.doors.push({ ...d, x, y, dir, ox: x - DX[dir], oy: y - DY[dir], isPad: false });
         }
     }
 
@@ -87,9 +99,9 @@ export class Board {
         return this.boxes.find((b) => b.x === x && b.y === y);
     }
 
-    /** Tile right in front of a door, where cats step in: always kept clear. */
+    /** Start spots, always kept clear: the tile right in front of a door or pad, and the pad itself. */
     isDoorway(x: number, y: number): boolean {
-        return this.doors.some((d) => d.x === x && d.y === y);
+        return this.doors.some((d) => (d.x === x && d.y === y) || (d.isPad && d.ox === x && d.oy === y));
     }
 
     /** Can a machine stand here (ignoring other machines)? Open floor, not a doorway. */
@@ -104,7 +116,8 @@ export class Board {
         if (t === 'crate') return 'crate in the way';
         if (t === 'puddle') return 'too wet';
         if (t === 'box') return 'that is a box';
-        if (this.isDoorway(x, y)) return 'keep the door clear';
+        if (this.doors.some((d) => d.isPad && d.ox === x && d.oy === y)) return 'a kitty starts here';
+        if (this.isDoorway(x, y)) return 'keep the way clear';
         return null;
     }
 

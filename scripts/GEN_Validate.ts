@@ -42,6 +42,8 @@ export function validateLevel(lv: LevelDef, opts: ValidateOptions = {}): string[
     const all = [...fixed, ...lv.solution];
     errs.push(...board.checkPlacements(all).map((e) => `placement: ${e}`));
     errs.push(...trayProblems(lv));
+    // The player always picks paint colours: a tray must never hand out a pre-set one.
+    if (lv.tray.some((t) => 'color' in t)) errs.push('tray presets a paint colour');
 
     const sol = simulate(board, all);
     if (!sol.outcome.success) errs.push(`reference solution fails: ${sol.outcome.fail?.kind}`);

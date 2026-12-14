@@ -16,7 +16,7 @@ import { generateLevel, TEMPLATES, TemplateId, Tier } from '../scripts/GEN_Gener
 import { validateLevel } from '../scripts/GEN_Validate';
 import { catPreviewCanvas } from './catArt';
 import { ICONS } from './icons';
-import { BOX_TAG_COLORS, drawMachine, PAINT_SWATCH } from './machineArt';
+import { BOX_TAG_COLORS, drawMachine, PAINT_SWATCH, PAD_COLORS } from './machineArt';
 import { BoardView, Mode, Preview } from './render';
 
 /** Seconds per tick at 1x speed (one tile of walking). */
@@ -231,20 +231,31 @@ export class Game {
         const inCats = document.createElement('div');
         inCats.className = 'orderCats';
         // identical incoming cats are shown once with a count
-        const incoming: { c: CatAttrs; n: number }[] = [];
-        for (const d of this.board.doors) {
+        // With several start spots, cats are listed per spot, each with its spot's colour tag.
+        const multi = this.board.doors.length > 1 || this.board.doors.some((d) => d.isPad);
+        const incoming: { c: CatAttrs; n: number; spot: number }[] = [];
+        this.board.doors.forEach((d, di) => {
             for (const c of d.cats) {
-                const same = incoming.find((x) => describeCat(x.c) === describeCat(c));
+                const same = incoming.find((x) => describeCat(x.c) === describeCat(c) && (!multi || x.spot === di));
                 if (same) same.n++;
-                else incoming.push({ c, n: 1 });
+                else incoming.push({ c, n: 1, spot: di });
             }
-        }
+        });
         const figures = incoming.length + this.board.boxes.reduce((n, b) => n + b.wants.length, 0);
         const compact = figures > 4;
         el.classList.toggle('compact', compact);
         const px = compact ? 32 : 46;
-        for (const { c, n } of incoming) {
+        for (const { c, n, spot } of incoming) {
             const fig = document.createElement('figure');
+            fig.style.setProperty('--px', `${px}px`);
+            if (multi) {
+                const d = this.board.doors[spot];
+                const tag = document.createElement('i');
+                tag.className = `startTag${d.isPad ? ' pad' : ''}`;
+                tag.style.setProperty('--c', d.isPad ? PAD_COLORS[spot % PAD_COLORS.length] : '#ffcf8a');
+                tag.title = d.isPad ? 'starts on a cushion' : 'comes in through a door';
+                fig.appendChild(tag);
+            }
             fig.appendChild(catPreviewCanvas(c, px));
             const cap = document.createElement('figcaption');
             cap.innerHTML = `${n > 1 ? `<b>${n}×</b> ` : ''}${describeCat(c)}`;
@@ -330,7 +341,7 @@ export class Game {
         return {
             type: item.type,
             dir: item.dir ?? (def.rotations ? 1 : 0),
-            color: def.colorable ? item.color ?? 'orange' : undefined,
+            color: undefined, // Paint Booths start unset: the player picks the colour
             pair: item.type === 'teleporter' ? item.pair ?? 0 : undefined,
         };
     }
@@ -414,11 +425,18 @@ export class Game {
         if (def.rotations) btn(ICONS.rotate, 'Rotate (R)', () => this.rotate(p));
         if (def.rotations === 4) btn(ICONS.flip, 'Flip (F)', () => this.flip(p));
         if (def.colorable) {
+            // The palette: every colour, the chosen one ticked. Nothing is pre-picked or suggested.
+            const pal = document.createElement('div');
+            pal.className = 'palette';
+            if (!p.color) pal.classList.add('unset');
             for (const c of COLORS) {
-                const b = btn('', `Paint ${COLOR_LABEL[c].toLowerCase()}`, () => this.setColor(p, c), 'swatch');
+                const b = btn(p.color === c ? ICONS.check : '', `Paint ${COLOR_LABEL[c].toLowerCase()}`, () => this.setColor(p, c), `swatch sw-${c}`);
                 b.style.setProperty('--sw', PAINT_SWATCH[c]);
                 b.classList.toggle('on', p.color === c);
+                b.setAttribute('aria-pressed', String(p.color === c));
+                pal.appendChild(b);
             }
+            tb.appendChild(pal);
         }
         btn(ICONS.trash, 'Remove (Delete)', () => this.removePlacement(p), 'danger');
         tb.classList.remove('hidden');
@@ -474,7 +492,15 @@ export class Game {
         this.view.fx.dust(c.x, c.y + this.view.S * 0.3, this.view.S);
         if (this.armed && this.remaining(this.armed) <= 0) this.armed = null;
         this.changed();
+        // First Paint Booth of the game: a tiny nudge to open the palette (no colour suggested).
+        if (p.type === 'paint' && !p.color && !this.paintTipShown && !this.level.hint?.includes('Pick a colour')) {
+            this.paintTipShown = true;
+            this.showTip('Pick a colour for your kitty!');
+        }
     }
+
+    /** The "pick a colour" tip shows once per game session. */
+    private paintTipShown = false;
 
     private rotate(p: Placement): void {
         const def = COMPONENTS[p.type];
@@ -506,7 +532,7 @@ export class Game {
     }
 
     private cycleColor(p: Placement): void {
-        const i = COLORS.indexOf(p.color ?? 'orange');
+        const i = p.color ? COLORS.indexOf(p.color) : -1;
         this.setColor(p, COLORS[(i + 1) % COLORS.length]);
     }
 
@@ -1009,8 +1035,15 @@ export class Game {
                 v.fx.dust(c.x, c.y + S * 0.3, S, 8);
                 break;
             case 'paint': {
+                if (!e.color) {
+                    // booth with no colour picked: a dry wheeze, kitty unchanged
+                    this.sfx.boop();
+                    at(TIMING.paint * 0.2, () => v.fx.puffRing(c.x, c.y - S * 0.1, '#e9e2d8', S, 5));
+                    at(TIMING.paint * 0.4, () => v.fx.text(c.x, c.y - S * 0.75, 'no paint?', '#9a8a7a', S));
+                    break;
+                }
                 this.sfx.paint();
-                const col = PAINT_SWATCH[e.color ?? 'orange'];
+                const col = PAINT_SWATCH[e.color];
                 // puffs ring the cat (never a cloud on top of it)
                 at(TIMING.paint * 0.3, () => v.fx.puffRing(c.x, c.y - S * 0.1, col, S, 7));
                 at(TIMING.paint, () => {

@@ -72,61 +72,6 @@ export const CAMPAIGN_GEN: LevelDef[] = [
         "seed": 13000
     },
     {
-        "id": 14,
-        "name": "Scenic Route",
-        "hint": "Every slide counts.",
-        "layout": [
-            ". . . . .",
-            ". . . . .",
-            ". . . . .",
-            ". . . ~ .",
-            ". . . . .",
-            ". . A . ."
-        ],
-        "doors": [
-            {
-                "side": "right",
-                "at": 2,
-                "cats": [
-                    {
-                        "color": "white",
-                        "size": "medium"
-                    }
-                ]
-            }
-        ],
-        "boxes": [
-            {
-                "id": "A",
-                "wants": [
-                    {
-                        "color": "white",
-                        "size": "medium",
-                        "count": 1
-                    }
-                ]
-            }
-        ],
-        "tray": [
-            {
-                "type": "redirector",
-                "count": 1,
-                "dir": 1
-            }
-        ],
-        "solution": [
-            {
-                "type": "redirector",
-                "x": 2,
-                "y": 2,
-                "dir": 1
-            }
-        ],
-        "difficulty": "easy",
-        "template": "directional",
-        "seed": 14000
-    },
-    {
         "id": 15,
         "name": "Cat Rush Hour",
         "hint": "Here they come!",
@@ -472,8 +417,7 @@ export const CAMPAIGN_GEN: LevelDef[] = [
             },
             {
                 "type": "paint",
-                "count": 1,
-                "color": "white"
+                "count": 1
             },
             {
                 "type": "chonk",
@@ -504,82 +448,6 @@ export const CAMPAIGN_GEN: LevelDef[] = [
         "difficulty": "easy",
         "template": "mixed",
         "seed": 19000
-    },
-    {
-        "id": 20,
-        "name": "Sibling Rivalry",
-        "hint": "Copies first, makeovers after.",
-        "layout": [
-            ". . . . .",
-            ". . # B #",
-            ". . . . .",
-            ". . . . ~",
-            ". . . . .",
-            ". . . A ."
-        ],
-        "doors": [
-            {
-                "side": "right",
-                "at": 2,
-                "cats": [
-                    {
-                        "color": "black",
-                        "size": "large"
-                    }
-                ]
-            }
-        ],
-        "boxes": [
-            {
-                "id": "A",
-                "wants": [
-                    {
-                        "color": "black",
-                        "size": "large",
-                        "fluffy": true,
-                        "count": 1
-                    }
-                ]
-            },
-            {
-                "id": "B",
-                "wants": [
-                    {
-                        "color": "black",
-                        "size": "large",
-                        "count": 1
-                    }
-                ]
-            }
-        ],
-        "tray": [
-            {
-                "type": "copycat",
-                "count": 1,
-                "dir": 1
-            },
-            {
-                "type": "fluff",
-                "count": 1
-            }
-        ],
-        "solution": [
-            {
-                "type": "copycat",
-                "x": 3,
-                "y": 2,
-                "dir": 1
-            },
-            {
-                "type": "fluff",
-                "x": 3,
-                "y": 3,
-                "dir": 0
-            }
-        ],
-        "difficulty": "easy",
-        "template": "specialize",
-        "seed": 20000
     },
     {
         "id": 21,
@@ -707,8 +575,7 @@ export const CAMPAIGN_GEN: LevelDef[] = [
             },
             {
                 "type": "paint",
-                "count": 1,
-                "color": "black"
+                "count": 1
             }
         ],
         "solution": [
@@ -986,8 +853,7 @@ export const CAMPAIGN_GEN: LevelDef[] = [
             },
             {
                 "type": "paint",
-                "count": 1,
-                "color": "orange"
+                "count": 1
             },
             {
                 "type": "smol",
@@ -1148,8 +1014,7 @@ export const CAMPAIGN_GEN: LevelDef[] = [
             },
             {
                 "type": "paint",
-                "count": 1,
-                "color": "white"
+                "count": 1
             },
             {
                 "type": "fluff",
@@ -1220,8 +1085,7 @@ export const CAMPAIGN_GEN: LevelDef[] = [
             },
             {
                 "type": "paint",
-                "count": 1,
-                "color": "black"
+                "count": 1
             },
             {
                 "type": "smol",
@@ -1252,82 +1116,6 @@ export const CAMPAIGN_GEN: LevelDef[] = [
         "difficulty": "medium",
         "template": "mixed",
         "seed": 31000
-    },
-    {
-        "id": 32,
-        "name": "Custom Clones",
-        "hint": "Copies first, makeovers after.",
-        "layout": [
-            ". # . . . .",
-            "B . . . . A",
-            ". . . . . .",
-            ". . . . . .",
-            ". . . . . .",
-            ". . . . # .",
-            ". . . . . ."
-        ],
-        "doors": [
-            {
-                "side": "top",
-                "at": 2,
-                "cats": [
-                    {
-                        "color": "black",
-                        "size": "small"
-                    }
-                ]
-            }
-        ],
-        "boxes": [
-            {
-                "id": "A",
-                "wants": [
-                    {
-                        "color": "black",
-                        "size": "medium",
-                        "count": 1
-                    }
-                ]
-            },
-            {
-                "id": "B",
-                "wants": [
-                    {
-                        "color": "black",
-                        "size": "small",
-                        "count": 1
-                    }
-                ]
-            }
-        ],
-        "tray": [
-            {
-                "type": "copycat",
-                "count": 1,
-                "dir": 1
-            },
-            {
-                "type": "chonk",
-                "count": 1
-            }
-        ],
-        "solution": [
-            {
-                "type": "copycat",
-                "x": 2,
-                "y": 1,
-                "dir": 0
-            },
-            {
-                "type": "chonk",
-                "x": 3,
-                "y": 1,
-                "dir": 0
-            }
-        ],
-        "difficulty": "medium",
-        "template": "specialize",
-        "seed": 32000
     },
     {
         "id": 33,
@@ -1670,8 +1458,7 @@ export const CAMPAIGN_GEN: LevelDef[] = [
             },
             {
                 "type": "paint",
-                "count": 1,
-                "color": "black"
+                "count": 1
             },
             {
                 "type": "fluff",
@@ -1901,8 +1688,7 @@ export const CAMPAIGN_GEN: LevelDef[] = [
             },
             {
                 "type": "paint",
-                "count": 1,
-                "color": "orange"
+                "count": 1
             }
         ],
         "solution": [
@@ -2059,8 +1845,7 @@ export const CAMPAIGN_GEN: LevelDef[] = [
             },
             {
                 "type": "paint",
-                "count": 1,
-                "color": "white"
+                "count": 1
             },
             {
                 "type": "fluff",
@@ -2097,87 +1882,6 @@ export const CAMPAIGN_GEN: LevelDef[] = [
         "difficulty": "challenging",
         "template": "specialize",
         "seed": 43006
-    },
-    {
-        "id": 44,
-        "name": "Meow Mix",
-        "hint": "Here they come!",
-        "layout": [
-            ". A . . . .",
-            ". . . . . .",
-            "# . . . . .",
-            ". . . . . .",
-            ". . . . . .",
-            ". . . . # .",
-            ". . . . . ."
-        ],
-        "doors": [
-            {
-                "side": "bottom",
-                "at": 1,
-                "cats": [
-                    {
-                        "color": "black",
-                        "size": "large"
-                    },
-                    {
-                        "color": "orange",
-                        "size": "large"
-                    },
-                    {
-                        "color": "black",
-                        "size": "large"
-                    }
-                ]
-            }
-        ],
-        "boxes": [
-            {
-                "id": "A",
-                "wants": [
-                    {
-                        "color": "white",
-                        "size": "large",
-                        "fluffy": true,
-                        "count": 3
-                    }
-                ]
-            }
-        ],
-        "tray": [
-            {
-                "type": "redirector",
-                "count": 1,
-                "dir": 1
-            },
-            {
-                "type": "paint",
-                "count": 1,
-                "color": "white"
-            },
-            {
-                "type": "fluff",
-                "count": 1
-            }
-        ],
-        "solution": [
-            {
-                "type": "fluff",
-                "x": 1,
-                "y": 5,
-                "dir": 0
-            },
-            {
-                "type": "paint",
-                "color": "white",
-                "x": 1,
-                "y": 3,
-                "dir": 0
-            }
-        ],
-        "difficulty": "medium",
-        "template": "chaos",
-        "seed": 44001
     },
     {
         "id": 45,
@@ -2309,8 +2013,7 @@ export const CAMPAIGN_GEN: LevelDef[] = [
             },
             {
                 "type": "paint",
-                "count": 1,
-                "color": "white"
+                "count": 1
             },
             {
                 "type": "smol",

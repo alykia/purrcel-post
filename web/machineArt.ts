@@ -5,7 +5,7 @@
  */
 import { CatColor, CAT_PALETTES } from '../scripts/DATA_Cats';
 import { ComponentType, COMPONENTS, LAUNCH_DISTANCE } from '../scripts/DATA_Components';
-import { Dir } from '../scripts/SIM_Types';
+import { Dir, DX, DY } from '../scripts/SIM_Types';
 
 const TAU = Math.PI * 2;
 export const OUTLINE = '#5b4031';
@@ -61,6 +61,104 @@ export function drawFloor(ctx: CanvasRenderingContext2D, x: number, y: number, w
         ctx.arc(x + rnd() * w, y + rnd() * h, Math.max(0.8, S * 0.012), 0, TAU);
         ctx.fill();
     }
+}
+
+/**
+ * Soft workshop grid, like chalk on a cutting mat: faint dashed lines between tiles and little
+ * "+" marks where they cross. Purely a visual reference: machines still go anywhere free.
+ * `a` is the visibility (1 = normal while building, ~1.8 = while dragging a machine).
+ */
+export function drawGrid(ctx: CanvasRenderingContext2D, x: number, y: number, cols: number, rows: number, S: number, a: number): void {
+    ctx.save();
+    ctx.lineCap = 'round';
+    // dashed lines
+    ctx.strokeStyle = `rgba(170,120,75,${0.11 * a})`;
+    ctx.lineWidth = Math.max(1, S * 0.018);
+    ctx.setLineDash([S * 0.09, S * 0.11]);
+    ctx.lineDashOffset = -S * 0.2;
+    ctx.beginPath();
+    for (let i = 1; i < cols; i++) {
+        ctx.moveTo(x + i * S, y + S * 0.12);
+        ctx.lineTo(x + i * S, y + rows * S - S * 0.12);
+    }
+    for (let j = 1; j < rows; j++) {
+        ctx.moveTo(x + S * 0.12, y + j * S);
+        ctx.lineTo(x + cols * S - S * 0.12, y + j * S);
+    }
+    ctx.stroke();
+    // little crosses at the corners
+    ctx.setLineDash([]);
+    ctx.strokeStyle = `rgba(160,105,60,${0.2 * a})`;
+    ctx.lineWidth = Math.max(1.2, S * 0.026);
+    const k = S * 0.07;
+    ctx.beginPath();
+    for (let i = 1; i < cols; i++) {
+        for (let j = 1; j < rows; j++) {
+            const px = x + i * S;
+            const py = y + j * S;
+            ctx.moveTo(px - k, py);
+            ctx.lineTo(px + k, py);
+            ctx.moveTo(px, py - k);
+            ctx.lineTo(px, py + k);
+        }
+    }
+    ctx.stroke();
+    ctx.restore();
+}
+
+/** Cushion colours for start pads (one per pad, so several starts are easy to tell apart). */
+export const PAD_COLORS = ['#ffb3cb', '#9fd8f5', '#c5e8a0', '#ffd88a'];
+
+/**
+ * Start pad inside the board: a round cushion the cat sits on before PLAY, with stitching and a
+ * little arrow on the edge showing which way the cat will set off.
+ */
+export function drawStartPad(ctx: CanvasRenderingContext2D, cx: number, cy: number, S: number, color: string): void {
+    const lw = Math.max(1.2, S * 0.03);
+    const y = cy + S * 0.18;
+    ctx.save();
+    // shadow + cushion
+    ctx.fillStyle = 'rgba(90,55,30,0.16)';
+    ctx.beginPath();
+    ctx.ellipse(cx, y + S * 0.05, S * 0.42, S * 0.2, 0, 0, TAU);
+    ctx.fill();
+    ctx.fillStyle = color;
+    ctx.strokeStyle = 'rgba(107,61,31,0.55)';
+    ctx.lineWidth = lw;
+    ctx.beginPath();
+    ctx.ellipse(cx, y, S * 0.4, S * 0.19, 0, 0, TAU);
+    ctx.fill();
+    ctx.stroke();
+    // stitching
+    ctx.strokeStyle = 'rgba(255,255,255,0.8)';
+    ctx.setLineDash([S * 0.05, S * 0.045]);
+    ctx.beginPath();
+    ctx.ellipse(cx, y, S * 0.31, S * 0.13, 0, 0, TAU);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+}
+
+/** The "sets off this way" arrow of a start pad, drawn in front of the waiting cat. */
+export function drawStartArrow(ctx: CanvasRenderingContext2D, cx: number, cy: number, dir: Dir, S: number, t: number, color: string): void {
+    const lw = Math.max(1.2, S * 0.03);
+    const bob = Math.sin(t * 4) * S * 0.03;
+    ctx.save();
+    // on the edge between the pad tile and the next one, at cat-belly height
+    ctx.translate(cx + DX[dir] * (S * 0.5 + bob), cy + DY[dir] * (S * 0.5 + bob) + S * 0.05);
+    ctx.rotate((dir * Math.PI) / 2);
+    ctx.fillStyle = color;
+    ctx.strokeStyle = 'rgba(107,61,31,0.85)';
+    ctx.lineWidth = lw;
+    ctx.beginPath();
+    ctx.moveTo(S * 0.15, 0);
+    ctx.lineTo(-S * 0.07, -S * 0.13);
+    ctx.lineTo(-S * 0.03, 0);
+    ctx.lineTo(-S * 0.07, S * 0.13);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
 }
 
 export function drawCrate(ctx: CanvasRenderingContext2D, cx: number, cy: number, S: number): void {
@@ -545,13 +643,16 @@ function post(ctx: CanvasRenderingContext2D, x: number, y0: number, y1: number, 
  * nozzles spray it while the bucket tips.
  */
 function drawPaint(ctx: CanvasRenderingContext2D, cx: number, cy: number, S: number, m: MachineLook): void {
-    const paint = PAINT_SWATCH[m.color ?? 'orange'];
+    // No colour picked yet: empty, pale booth with a dashed plate and an empty bucket.
+    const set = !!m.color;
+    const paint = m.color ? PAINT_SWATCH[m.color] : '#ece5da';
     const u = busyU(m, 'paint');
     const lw = lwOf(S);
     // splat on the plate
     ctx.fillStyle = paint;
     ctx.strokeStyle = OUTLINE;
     ctx.lineWidth = lw;
+    if (!set) ctx.setLineDash([S * 0.06, S * 0.05]);
     ctx.beginPath();
     for (let i = 0; i <= 12; i++) {
         const a = (i / 12) * TAU;
@@ -564,6 +665,7 @@ function drawPaint(ctx: CanvasRenderingContext2D, cx: number, cy: number, S: num
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
+    ctx.setLineDash([]);
     // frame
     const top = cy - S * 0.5;
     post(ctx, cx - S * 0.38, cy + S * 0.3, top, S);
@@ -586,7 +688,7 @@ function drawPaint(ctx: CanvasRenderingContext2D, cx: number, cy: number, S: num
         ctx.closePath();
         ctx.fill();
         ctx.stroke();
-        if (u >= 0 && u < 0.85) {
+        if (set && u >= 0 && u < 0.85) {
             ctx.strokeStyle = paint;
             ctx.lineWidth = Math.max(1.5, S * 0.03);
             for (let i = -1; i <= 1; i++) {
@@ -614,12 +716,29 @@ function drawPaint(ctx: CanvasRenderingContext2D, cx: number, cy: number, S: num
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = paint;
+    ctx.fillStyle = set ? paint : '#8f99a4'; // paint inside, or the bucket's empty bottom
     ctx.beginPath();
     ctx.ellipse(0, -S * 0.18, S * 0.12, S * 0.04, 0, 0, TAU);
     ctx.fill();
     ctx.stroke();
     ctx.restore();
+    if (!set) {
+        // a little "?" tag: pick a colour
+        const tx = cx - S * 0.2;
+        const ty = top - S * 0.22;
+        ctx.fillStyle = '#fff';
+        ctx.strokeStyle = OUTLINE;
+        ctx.lineWidth = lw;
+        ctx.beginPath();
+        ctx.arc(tx, ty, S * 0.11, 0, TAU);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = OUTLINE;
+        ctx.font = `900 ${Math.round(S * 0.16)}px system-ui, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('?', tx, ty + S * 0.01);
+    }
 }
 
 /**

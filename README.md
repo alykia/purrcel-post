@@ -9,6 +9,12 @@ right delivery box with the right **colour**, **size** and **floof**.
 Vite + TypeScript, no framework. A 2D canvas game with a deterministic grid simulation instead of
 physics: the same machines in the same places always give the same result.
 
+## Play online
+
+https://alykia.github.io/purrcel-post/ (works on phones; progress is saved in your browser).
+
+To publish a new version there: `npm.cmd run deploy` (builds and pushes to the `gh-pages` branch).
+
 ## Run it
 
 - **PC:** double-click `Play.cmd` (it installs dependencies the first time and opens
@@ -22,6 +28,9 @@ physics: the same machines in the same places always give the same result.
 ## How to play
 
 1. The card at the top shows the cats that come **IN** and what each box (**A**, **B**, ...) wants.
+   Cats start at a door on the edge of the board or on a coloured cushion inside it (the arrow
+   shows which way they set off). With several start spots, each cat on the card sits on its
+   spot's colour.
 2. Drag machines from the tray anywhere on the floor (not on crates, puddles, boxes or the doorway).
    The machine floats above your finger; a red ghost means "can't go there", and why.
 3. Tap a placed machine to rotate, flip, recolour or remove it, or drag it somewhere else.
@@ -58,11 +67,15 @@ A level is solved when every box got exactly what it asked for and no cat went i
 - `scripts/DATA_Campaign.ts`: the handmade levels (1–12 introduce all nine machines; also 23, 26,
   38 and the finale, 50) and the campaign list. `scripts/DATA_CampaignGen.ts`: the other 34
   campaign levels, picked from the generator and frozen, so they never change.
-- `scripts/DATA_Levels.ts`: the level format (layout text, doors and cats, box orders, tray, fixed
-  machines, hint, difficulty, hidden reference solution).
+- `scripts/DATA_Levels.ts`: the level format (layout text, start spots and their cats, box orders,
+  tray, fixed machines, hint, difficulty, hidden reference solution). A start spot is an edge door
+  (`door(side, at, cats)`) or a cushion inside the board (`pad(x, y, dir, cats)`); all cats set
+  off at tick 0 unless a spot says `start`.
 - `scripts/GEN_Generator.ts`: the solution-first generator. It builds a working contraption from the
   door, puts boxes where the cats end up, derives the orders from what arrives, adds obstacles,
-  then hands the player the machines. Templates: directional, obstacle, transform, duplicate,
+  then hands the player the machines. Medium and challenging levels sometimes start on a
+  cushion or add a second start spot with its own cat (never on easy, except a few "lots of cats"
+  levels). Templates: directional, obstacle, transform, duplicate,
   branching, specialize, airborne, teleport, mixed, chaos. Tiers: easy, medium, challenging.
 - `scripts/GEN_Validate.ts`: every level (campaign or generated) is run through the real simulation:
   legal placements, the reference solution wins with no strays, an empty board fails, every

@@ -291,13 +291,70 @@ button {
     background: #ffe6e2;
 }
 
+/* Paint palette: big round paint pots, the chosen one ticked */
+.palette {
+    display: flex;
+    gap: 6px;
+    padding: 0 4px;
+    border-left: 2px dashed rgba(107, 61, 31, 0.18);
+    border-right: 2px dashed rgba(107, 61, 31, 0.18);
+}
+
 .tbBtn.swatch {
-    background: var(--sw);
-    box-shadow: inset 0 0 0 2.5px rgba(107, 61, 31, 0.35);
+    width: 46px;
+    height: 46px;
+    border-radius: 50%;
+    background: radial-gradient(circle at 35% 30%, rgba(255, 255, 255, 0.55) 0 18%, transparent 19%), var(--sw);
+    box-shadow: inset 0 0 0 2.5px rgba(107, 61, 31, 0.35), 0 3px 0 rgba(107, 61, 31, 0.25);
+    color: #fff;
+    transition: transform 0.12s;
+}
+
+.tbBtn.swatch svg {
+    width: 26px;
+    height: 26px;
+    stroke-width: 3.6;
+    filter: drop-shadow(0 1px 0 rgba(60, 30, 10, 0.6));
+}
+
+.tbBtn.swatch.sw-white {
+    color: #6b3d1f;
+}
+
+.tbBtn.swatch.sw-white svg {
+    filter: none;
 }
 
 .tbBtn.swatch.on {
-    box-shadow: inset 0 0 0 3px #fff, 0 0 0 3px #ffb020;
+    transform: scale(1.08);
+    box-shadow: inset 0 0 0 3px #fff, 0 0 0 3px #ffb020, 0 3px 0 rgba(107, 61, 31, 0.25);
+}
+
+/* no colour picked yet: the pots wobble a little, inviting a tap (no colour is singled out) */
+.palette.unset .tbBtn.swatch {
+    animation: potWobble 1.8s ease-in-out infinite;
+}
+
+.palette.unset .tbBtn.swatch:nth-child(2) {
+    animation-delay: 0.15s;
+}
+
+.palette.unset .tbBtn.swatch:nth-child(3) {
+    animation-delay: 0.3s;
+}
+
+@keyframes potWobble {
+    0%,
+    70%,
+    100% {
+        transform: none;
+    }
+    80% {
+        transform: translateY(-3px) rotate(-6deg);
+    }
+    90% {
+        transform: translateY(0) rotate(4deg);
+    }
 }
 
 #banner {
@@ -1065,4 +1122,32 @@ body.running #tray {
 #devOut {
     color: #ffe08a;
     white-space: pre-wrap;
+}
+
+/* ------------------------------------------------------------ start spot tags (order card) */
+
+#order figure {
+    position: relative;
+}
+
+.startTag {
+    position: absolute;
+    left: 50%;
+    top: calc(var(--px) - 10px);
+    transform: translateX(-50%);
+    width: calc(var(--px) * 0.95);
+    height: 11px;
+    border-radius: 50%;
+    background: var(--c);
+    box-shadow: inset 0 0 0 1.5px rgba(107, 61, 31, 0.45);
+    z-index: -0;
+}
+
+.startTag:not(.pad) {
+    height: 9px;
+    border-radius: 4px;
+}
+
+#order figure canvas {
+    position: relative;
 }

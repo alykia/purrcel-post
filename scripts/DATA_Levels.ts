@@ -11,7 +11,10 @@
  *              #  crate      cats bonk into it (launched cats fly over)
  *              ~  puddle     cats refuse to get wet (launched cats fly over)
  *              A B C         delivery boxes (cats can enter from any side)
- *   doors    where cats come in: a side of the board + the row / column index, and the queue
+ *   doors    where cats start, each with its queue of cats (all start at tick 0 unless `start`):
+ *              - an edge door: { side, at }    cats walk in from outside the board
+ *              - a start pad:  { pad, dir }    cats sit on a floor tile inside the board and
+ *                                              set off in `dir` when PLAY is pressed
  *   boxes    what each box wants: a list of { color, size, count }
  *   tray     what the player gets to place (count, optional starting colour / direction)
  *   fixed    machines that are part of the level (locked)
@@ -27,13 +30,23 @@ import { ComponentType, Placement } from './DATA_Components';
 import { Dir, Side } from './SIM_Types';
 
 export interface DoorDef {
-    side: Side;
-    /** Row (left / right doors) or column (top / bottom doors) the cats come in on. */
-    at: number;
+    /** Edge door: the side of the board... */
+    side?: Side;
+    /** ...and the row (left / right doors) or column (top / bottom doors) the cats come in on. */
+    at?: number;
+    /** Start pad inside the board (instead of side / at): the floor tile the cats sit on. */
+    pad?: { x: number; y: number };
+    /** Start pad: the direction its cats set off in. */
+    dir?: Dir;
     cats: CatAttrs[];
-    /** Tick the first cat steps in (default 0). */
+    /** Tick the first cat sets off (default 0; for later, e.g. staggered starts). */
     start?: number;
 }
+
+/** An edge door. */
+export const door = (side: Side, at: number, cats: CatAttrs[], start?: number): DoorDef => ({ side, at, cats, ...(start ? { start } : {}) });
+/** A start pad inside the board: the cats sit on (x, y) and set off in dir. */
+export const pad = (x: number, y: number, dir: Dir, cats: CatAttrs[], start?: number): DoorDef => ({ pad: { x, y }, dir, cats, ...(start ? { start } : {}) });
 
 export interface Want {
     color: CatColor;
@@ -51,7 +64,7 @@ export interface BoxDef {
 export interface TrayItem {
     type: ComponentType;
     count: number;
-    color?: CatColor;
+    // (No colour: Paint Booths always come out of the tray unset; the player picks the colour.)
     dir?: Dir;
     /** Teleporters: the pair these portals belong to. */
     pair?: number;

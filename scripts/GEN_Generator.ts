@@ -113,6 +113,9 @@ export function templatesFor(allowed: ComponentType[]): TemplateId[] {
 export function generateLevel(seed: number, opts: GenOptions): GenOutput {
     const t0 = Date.now();
     const rng = makeRng(seed);
+    // Separate stream for start-spot variety, so the main stream (layouts, machines, orders)
+    // still makes the same level for a seed whenever no extra start spot is rolled.
+    const startRng = makeRng((seed ^ 0x5bd1e995) >>> 0);
     const allowed = opts.allowed ?? (Object.keys(COMPONENTS) as ComponentType[]);
     const options = templatesFor(allowed);
     const template: TemplateId = opts.template && options.includes(opts.template) ? opts.template : pick<TemplateId>(rng, options.length ? options : ['directional']);
@@ -121,7 +124,7 @@ export function generateLevel(seed: number, opts: GenOptions): GenOutput {
     const max = opts.maxAttempts ?? 60;
     for (let i = 0; i < max; i++) {
         stats.attempts++;
-        const res = attempt(rng, template, opts.tier, allowed, opts.id ?? 0, seed);
+        const res = attempt(rng, startRng, template, opts.tier, allowed, opts.id ?? 0, seed);
         if (typeof res === 'string') {
             reject(res);
             continue;
@@ -238,7 +241,28 @@ interface Path {
     tailFrom: number;
 }
 
-function attempt(r: Rng, tpl: TemplateId, tier: Tier, allowed: ComponentType[], id: number, seed: number): LevelDef | string {
+/** How often a level starts its first cats on a pad inside the board / adds a second start spot. */
+const START_VARIETY: Record<Tier, { pad: number; second: number }> = {
+    easy: { pad: 0.1, second: 0 },
+    medium: { pad: 0.25, second: 0.25 },
+    challenging: { pad: 0.3, second: 0.35 },
+};
+
+/** A start pad with room to walk: at least 3 tiles ahead inside the board. */
+function pickPad(r: Rng, w: number, h: number, taken: Set<string>): DoorDef | null {
+    for (let k = 0; k < 20; k++) {
+        const dir = Math.floor(r() * 4) as Dir;
+        const x = ri(r, 0, w - 1);
+        const y = ri(r, 0, h - 1);
+        const ahead = dir === 0 ? w - 1 - x : dir === 2 ? x : dir === 1 ? h - 1 - y : y;
+        if (ahead < 3) continue;
+        if (taken.has(`${x},${y}`) || taken.has(`${x + DX[dir]},${y + DY[dir]}`)) continue;
+        return { pad: { x, y }, dir, cats: [] };
+    }
+    return null;
+}
+
+function attempt(r: Rng, r2: Rng, tpl: TemplateId, tier: Tier, allowed: ComponentType[], id: number, seed: number): LevelDef | string {
     const sz = TIER_SIZE[tier];
     const w = ri(r, ...sz.w);
     const h = ri(r, ...sz.h);
@@ -254,7 +278,36 @@ function attempt(r: Rng, tpl: TemplateId, tier: Tier, allowed: ComponentType[], 
     for (let i = 0; i < rec.doorCats; i++) {
         doorCats.push(tpl === 'chaos' && r() < 0.6 ? { color: pick(r, COLORS), size: pick(r, SIZES) } : { ...start });
     }
-    const door: DoorDef = { side, at, cats: doorCats };
+    const doors: DoorDef[] = [{ side, at, cats: doorCats }];
+    // Start-spot variety (its own random stream): sometimes the cats start on a pad inside the
+    // board instead of a door, sometimes a second spot sends in another cat.
+    const variety = START_VARIETY[tier];
+    const wantPad = r2() < variety.pad;
+    const wantSecond = rec.ops.length >= 2 && tpl !== 'teleport' && r2() < (tpl === 'chaos' && tier === 'easy' ? 0.2 : variety.second);
+    if (wantPad) {
+        const p = pickPad(r2, w, h, new Set());
+        if (p) doors[0] = { ...p, cats: doorCats };
+    }
+    if (wantSecond) {
+        const taken = new Set<string>();
+        const tmp = new Board({ id, name: '', hint: '', layout: Array.from({ length: h }, () => Array(w).fill('.').join(' ')), doors, boxes: [], tray: [], solution: [] });
+        for (const d of tmp.doors) {
+            taken.add(`${d.x},${d.y}`);
+            taken.add(`${d.ox},${d.oy}`);
+            // keep the new spot off the first cat's opening run
+            for (let k = 1; k <= 2; k++) taken.add(`${d.x + DX[d.dir] * k},${d.y + DY[d.dir] * k}`);
+        }
+        const cat2: CatAttrs = tpl === 'chaos' || r2() < 0.6 ? { color: pick(r2, COLORS), size: pick(r2, SIZES) } : { ...start };
+        let second: DoorDef | null = null;
+        if (r2() < 0.5) second = pickPad(r2, w, h, taken);
+        if (!second) {
+            const s2 = pick(r2, (['left', 'top', 'right', 'bottom'] as Side[]).filter((s) => s !== side));
+            const along2 = s2 === 'left' || s2 === 'right' ? h : w;
+            second = { side: s2, at: ri(r2, 1, along2 - 2), cats: [] };
+        }
+        second.cats = tpl === 'chaos' && r2() < 0.5 ? [cat2, { ...cat2 }] : [cat2];
+        doors.push(second);
+    }
 
     const grid: string[][] = Array.from({ length: h }, () => Array.from({ length: w }, () => '.'));
     const refs: Placement[] = [];
@@ -265,7 +318,7 @@ function attempt(r: Rng, tpl: TemplateId, tier: Tier, allowed: ComponentType[], 
         name: '',
         hint: '',
         layout: grid.map((row) => row.join(' ')),
-        doors: [door],
+        doors: doors.map((d) => ({ ...d, cats: d.cats.map((c) => ({ ...c })) })),
         boxes,
         tray: [],
         solution: refs.map((p) => ({ ...p })),
@@ -440,6 +493,8 @@ function attempt(r: Rng, tpl: TemplateId, tier: Tier, allowed: ComponentType[], 
 
     // ---- boxes where the cats end up ----
     let final = ps as Path[];
+    // With two start spots, each starting cat must meet at least one machine (no freebies).
+    if (doors.length > 1 && final.some((p) => p.track.parent === null && p.tailFrom <= 1)) return 'a start spot needs no machine';
     const visits = usage(final);
     const boxes: { id: string; x: number; y: number; cats: number[] }[] = [];
     const letters = ['A', 'B', 'C', 'D'];
@@ -563,7 +618,9 @@ function makeTray(r: Rng, refs: Placement[], tier: Tier, allowed: ComponentType[
         const def = COMPONENTS[p.type];
         const item: TrayItem = { type: p.type, count: 1 };
         if (def.rotations) item.dir = tier === 'easy' ? p.dir : (1 as Dir);
-        if (def.colorable) item.color = tier === 'easy' ? p.color : r() < 0.5 ? p.color : pick(r, COLORS);
+        // Paint Booths come unset (the player picks the colour). Keep the old random draws so
+        // every seed still produces exactly the same level as before.
+        if (def.colorable && tier !== 'easy' && r() >= 0.5) pick(r, COLORS);
         if (p.type === 'teleporter') item.pair = p.pair;
         tray.push(item);
     }

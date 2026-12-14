@@ -26,8 +26,11 @@ export interface CatPose {
     lift?: number;
     /** Extra overall scale (inflating, pop effects). */
     scale?: number;
-    /** Sliding on its belly: body low and long, legs stretched front and back, tail streaming. */
-    belly?: boolean;
+    /**
+     * Belly slide, 0..1 (blends in and out). The body keeps its normal shape: the cat just lies
+     * down, front paws reaching forward, back paws and tail trailing.
+     */
+    belly?: number;
     /** Airborne: all four little legs splayed out. */
     air?: boolean;
     /** Breathing on/off (on by default; off while walking or flying). */
@@ -66,7 +69,9 @@ export function drawCat(ctx: CanvasRenderingContext2D, x: number, y: number, S: 
     const mood = pose.mood ?? null;
     const lift = pose.lift ?? 0;
     const bob = (pose.bob ?? 0) * 0.07 * S;
-    const belly = !!pose.belly;
+    const bl = Math.max(0, Math.min(1, pose.belly ?? 0));
+    const belly = bl > 0.5;
+    const L = (a: number, b: number) => a + (b - a) * bl;
     const fluffy = !!attrs.fluffy;
     const air = !!pose.air;
 
@@ -79,7 +84,7 @@ export function drawCat(ctx: CanvasRenderingContext2D, x: number, y: number, S: 
         const sh = Math.max(0.35, 1 - lift / (S * 2.2));
         ctx.fillStyle = 'rgba(90,55,30,0.2)';
         ctx.beginPath();
-        ctx.ellipse(x, y, (belly ? 0.42 : 0.32) * k * wM * sh, 0.085 * k * sh, 0, 0, TAU);
+        ctx.ellipse(x, y, L(0.32, 0.4) * k * wM * sh, 0.085 * k * sh, 0, 0, TAU);
         ctx.fill();
     }
 
@@ -90,18 +95,26 @@ export function drawCat(ctx: CanvasRenderingContext2D, x: number, y: number, S: 
         ctx.translate(0, 0.4 * k);
     }
     // Gentle breathing when not busy moving.
-    const breath = pose.breathe === false || belly || air ? 0 : Math.sin(time * 2.6 + seed * 2) * 0.025;
+    const breath = pose.breathe === false || bl > 0 || air ? 0 : Math.sin(time * 2.6 + seed * 2) * 0.025;
     const sq = (pose.squash ?? 0) + breath;
     ctx.save();
     ctx.scale((1 + sq * 0.6) * facing, 1 - sq);
 
     // ---- tail (behind the body) ----
-    const sway = Math.sin(time * (belly || air ? 14 : 2.2) + seed) * (belly || air ? 0.05 : 0.08) * k;
+    const sway = air ? Math.sin(time * 14 + seed) * 0.05 * k : Math.sin(time * L(2.2, 16) + seed) * L(0.08, 0.035) * k;
     const tail = () => {
         ctx.beginPath();
-        if (belly) {
-            ctx.moveTo(-0.3 * k * wM, -0.14 * k);
-            ctx.bezierCurveTo(-0.45 * k * wM, -0.16 * k + sway, -0.55 * k * wM, -0.12 * k - sway, -0.68 * k * wM, -0.2 * k + sway);
+        if (bl > 0) {
+            // standing curl -> trailing behind (same length), fluttering with speed
+            ctx.moveTo(L(-0.18, -0.22) * k * wM, L(-0.14, -0.16) * k);
+            ctx.bezierCurveTo(
+                L(-0.46, -0.36) * k * wM,
+                L(-0.12, -0.2) * k + sway * bl,
+                L(-0.48, -0.46) * k * wM,
+                L(-0.42, -0.14) * k - sway,
+                L(-0.36, -0.58) * k * wM + sway * (1 - bl),
+                L(-0.6, -0.24) * k + sway,
+            );
         } else if (air) {
             ctx.moveTo(-0.22 * k * wM, -0.2 * k);
             ctx.bezierCurveTo(-0.42 * k * wM, -0.3 * k, -0.5 * k * wM, -0.1 * k + sway, -0.62 * k * wM, -0.28 * k + sway);
@@ -130,10 +143,11 @@ export function drawCat(ctx: CanvasRenderingContext2D, x: number, y: number, S: 
         ctx.stroke();
     };
     ctx.lineWidth = lw;
-    if (belly) {
-        const kick = Math.sin(time * 20 + seed) * 0.02 * k;
-        paw(-0.36 * k * wM, -0.05 * k + kick, 0.09, 0.045);
-        paw(-0.3 * k * wM, -0.02 * k - kick, 0.09, 0.045);
+    if (bl > 0) {
+        // back paws trail out behind (normal paw size), with a tiny happy kick
+        const kick = Math.sin(time * 18 + seed) * 0.015 * k * bl;
+        paw(L(-0.12, -0.3) * k * wM, L(-0.05, -0.05) * k + kick, 0.075, 0.05, L(0, 0.3));
+        paw(L(-0.08, -0.25) * k * wM, L(-0.03, -0.01) * k - kick, 0.075, 0.05, L(0, 0.3));
     } else if (air) {
         const flail = Math.sin(time * 18 + seed) * 0.03 * k;
         paw(-0.3 * k * wM, -0.02 * k + flail, 0.07, 0.05, 0.6);
@@ -141,9 +155,10 @@ export function drawCat(ctx: CanvasRenderingContext2D, x: number, y: number, S: 
     }
 
     // ---- body ----
-    const bodyY = belly ? -0.13 * k : -0.2 * k;
-    const bodyRx = (belly ? 0.37 : 0.29) * k * wM;
-    const bodyRy = (belly ? 0.15 : 0.215) * k;
+    // Same body shape in every pose (no stretching); lying down only lowers it a touch.
+    const bodyY = L(-0.2, -0.18) * k;
+    const bodyRx = 0.29 * k * wM;
+    const bodyRy = 0.215 * k;
     ctx.lineWidth = lw;
     ctx.strokeStyle = pal.outline;
     ctx.fillStyle = pal.fur;
@@ -164,10 +179,11 @@ export function drawCat(ctx: CanvasRenderingContext2D, x: number, y: number, S: 
 
     // ---- front paws ----
     const walk = pose.walk ?? 0;
-    if (belly) {
-        // stretched out in front, like superman
-        paw(0.4 * k * wM, -0.08 * k, 0.09, 0.045);
-        paw(0.34 * k * wM, -0.03 * k, 0.09, 0.045);
+    if (bl > 0) {
+        // front paws reach forward under the chin, like a little superhero
+        const walkUp = (s: number) => Math.max(0, Math.sin(walk + (s > 0 ? 0 : Math.PI))) * 0.05 * k * (1 - bl);
+        paw(L(0.12, 0.46) * k * wM, L(-0.03, -0.06) * k - walkUp(1), 0.075, 0.05, L(0, -0.25));
+        paw(L(-0.12, 0.4) * k * wM, L(-0.03, -0.01) * k - walkUp(-1), 0.075, 0.05, L(0, -0.25));
     } else if (air) {
         const flail = Math.cos(time * 18 + seed) * 0.03 * k;
         paw(-0.18 * k * wM, 0.03 * k + flail, 0.065, 0.055, 0.3);
@@ -182,15 +198,16 @@ export function drawCat(ctx: CanvasRenderingContext2D, x: number, y: number, S: 
     // ---- head ----
     const hr = 0.27 * k * headMul;
     const hrx = hr * (1 + (wM - 1) * 0.4);
-    const hy = belly ? -0.33 * k : -0.5 * k - hr * 0.08;
+    const hy = L(-0.5 * k - hr * 0.08, -0.43 * k - hr * 0.04);
     ctx.save();
-    ctx.translate(belly ? 0.22 * k * wM : 0.02 * k, hy);
+    ctx.translate(L(0.02 * k, 0.16 * k * wM), hy);
 
     // ears
     for (const s of [-1, 1]) {
         // Now and then one ear flicks; sliding / flying ears are blown back.
         const flick = Math.max(0, Math.sin(time * (s === 1 ? 1.3 : 0.9) + seed * 3 + (s === 1 ? 0 : 2)) - 0.94) * 5;
-        const twitch = belly || air ? -1.1 : flick * s;
+        // ears swept back with speed, fluttering a little
+        const twitch = air ? -1.1 : L(flick * s, -0.75 + Math.sin(time * 26 + s + seed) * 0.12);
         ctx.save();
         ctx.rotate(twitch * 0.15);
         ctx.fillStyle = pal.fur;

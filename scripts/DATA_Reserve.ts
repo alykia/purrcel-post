@@ -656,8 +656,7 @@ export const RESERVE: LevelDef[] = [
         "tray": [
             {
                 "type": "paint",
-                "count": 1,
-                "color": "black"
+                "count": 1
             },
             {
                 "type": "smol",
@@ -909,8 +908,7 @@ export const RESERVE: LevelDef[] = [
             },
             {
                 "type": "paint",
-                "count": 1,
-                "color": "black"
+                "count": 1
             },
             {
                 "type": "fluff",
@@ -996,8 +994,7 @@ export const RESERVE: LevelDef[] = [
             },
             {
                 "type": "paint",
-                "count": 1,
-                "color": "white"
+                "count": 1
             }
         ],
         "solution": [
@@ -1452,8 +1449,7 @@ export const RESERVE: LevelDef[] = [
             },
             {
                 "type": "paint",
-                "count": 1,
-                "color": "black"
+                "count": 1
             },
             {
                 "type": "smol",
@@ -1697,8 +1693,7 @@ export const RESERVE: LevelDef[] = [
             },
             {
                 "type": "paint",
-                "count": 1,
-                "color": "white"
+                "count": 1
             }
         ],
         "solution": [

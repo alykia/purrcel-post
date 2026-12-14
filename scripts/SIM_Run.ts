@@ -292,10 +292,16 @@ export function simulate(board: Board, placements: Placement[], opts: SimOptions
                     return arrive();
                 }
                 case 'paint': {
-                    const color = m.color ?? 'orange';
-                    ev('paint', { color });
+                    if (!m.color) {
+                        // No colour picked yet: a dry puff, and the cat comes out unchanged.
+                        ev('paint', {});
+                        move('hold', TIMING.paint * 0.6, x, y, 'paint');
+                        mood('confused', 1.2);
+                        return true;
+                    }
+                    ev('paint', { color: m.color });
                     move('hold', TIMING.paint, x, y, 'paint');
-                    attrs.color = color;
+                    attrs.color = m.color;
                     mood('surprised', 1.4);
                     return true;
                 }

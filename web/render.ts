@@ -17,7 +17,7 @@ import { CatTrack, Fail, Mood, Move, SimResult } from '../scripts/SIM_Run';
 import { Dir, DX, DY } from '../scripts/SIM_Types';
 import { drawCat } from './catArt';
 import { Fx } from './fx';
-import { BoxLook, drawBoxBack, drawBoxFront, drawCrate, drawDoor, drawFloor, drawMachine, drawPuddle, MachineLook, rr } from './machineArt';
+import { BoxLook, drawBoxBack, drawBoxFront, drawCrate, drawDoor, drawFloor, drawGrid, drawMachine, drawStartArrow, drawStartPad, PAD_COLORS, drawPuddle, MachineLook, rr } from './machineArt';
 
 export type Mode = 'edit' | 'run' | 'result';
 
@@ -68,7 +68,7 @@ interface CatDraw {
     alpha: number;
     seed: number;
     scale: number;
-    belly: boolean;
+    belly: number;
     air: boolean;
     breathe: boolean;
 }
@@ -101,6 +101,10 @@ export class BoardView {
     private busyCache = new WeakMap<SimResult, Map<string, Busy[]>>();
     private facingCache = new WeakMap<CatTrack, (1 | -1)[]>();
     private curSim: SimResult | null = null;
+    /** Grid visibility, eased: 0 hidden (playing), 1 placing, 1.8 while dragging a machine. */
+    private gridA = 1;
+    /** Tiles with a Slide on them ("x,y"), for the belly-slide animation. */
+    private slideTiles = new Set<string>();
 
     constructor(canvas: HTMLCanvasElement) {
         this.canvas = canvas;
@@ -114,7 +118,7 @@ export class BoardView {
         this.cssH = cssH;
         this.canvas.width = Math.round(cssW * this.dpr);
         this.canvas.height = Math.round(cssH * this.dpr);
-        const sides = new Set<string>(board.doors.map((d) => d.side));
+        const sides = new Set<string>(board.doors.filter((d) => !d.isPad).map((d) => d.side ?? ""));
         const m = (side: string) => (sides.has(side) ? 1.05 : 0.32);
         const mL = m('left');
         const mR = m('right');
@@ -147,6 +151,7 @@ export class BoardView {
         const ctx = this.ctx;
         const { board } = st;
         this.curSim = st.sim;
+        this.slideTiles = new Set(st.placements.filter((p) => p.type === 'redirector').map((p) => `${p.x},${p.y}`));
         const S = this.S;
         const playing = st.mode !== 'edit';
         ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
@@ -154,7 +159,7 @@ export class BoardView {
         this.shake = Math.max(0, this.shake - dt * 30);
         if (this.shake > 0) ctx.translate((Math.random() - 0.5) * this.shake, (Math.random() - 0.5) * this.shake);
 
-        // ---- table + floor (one open surface, no grid) ----
+        // ---- table + floor (one open surface + a soft chalk grid while building) ----
         const bx = this.ox;
         const by = this.oy;
         const bw = board.w * S;
@@ -172,6 +177,9 @@ export class BoardView {
         rr(ctx, bx, by, bw, bh, S * 0.12);
         ctx.clip();
         drawFloor(ctx, bx, by, bw, bh, S);
+        const gridTarget = playing ? 0 : st.preview || st.dragging ? 1.8 : 1;
+        this.gridA += (gridTarget - this.gridA) * (1 - Math.exp(-dt * (gridTarget === 0 ? 5 : 9)));
+        if (this.gridA > 0.02) drawGrid(ctx, bx, by, board.w, board.h, S, this.gridA);
         for (let y = 0; y < board.h; y++) {
             for (let x = 0; x < board.w; x++) {
                 if (board.tiles[y][x] === 'puddle') {
@@ -183,9 +191,12 @@ export class BoardView {
         ctx.restore();
 
         // ---- doors (+ a "keep clear" mark on the doorway while placing) ----
-        for (const d of board.doors) {
+        board.doors.forEach((d, di) => {
             const c = this.cellCenter(d.x, d.y);
-            drawDoor(ctx, c.x - DX[d.dir] * S * 0.5, c.y - DY[d.dir] * S * 0.5, d.dir, S, st.time);
+            if (d.isPad) {
+                const pc = this.cellCenter(d.ox, d.oy);
+                drawStartPad(ctx, pc.x, pc.y, S, PAD_COLORS[di % PAD_COLORS.length]);
+            } else drawDoor(ctx, c.x - DX[d.dir] * S * 0.5, c.y - DY[d.dir] * S * 0.5, d.dir, S, st.time);
             if (st.preview && !playing) {
                 ctx.save();
                 ctx.strokeStyle = 'rgba(217,147,74,0.7)';
@@ -195,7 +206,7 @@ export class BoardView {
                 ctx.stroke();
                 ctx.restore();
             }
-        }
+        });
 
         // ---- machines: always under the cats ----
         const busyMap = st.sim && playing ? this.busyMap(st.sim) : null;
@@ -263,6 +274,10 @@ export class BoardView {
                 squash: poke < 0.12 ? 0.2 : 0,
             };
             items.push({ depth: d.y, draw: () => this.drawCatAt(d, st.time) });
+            if (door.isPad && !playing) {
+                const pc = this.cellCenter(door.ox, door.oy);
+                items.push({ depth: 2e6 - 1, draw: () => drawStartArrow(ctx, pc.x, pc.y, door.dir, S, st.time, PAD_COLORS[di % PAD_COLORS.length]) });
+            }
             const queued = !playing ? door.cats.length : 0;
             if (queued > 1) items.push({ depth: 2e6, draw: () => this.label(`×${queued}`, d.x + S * 0.3, d.y - S * 0.7, '#6b3d1f', S * 0.22) });
         });
@@ -649,7 +664,7 @@ export class BoardView {
             alpha: 1,
             seed,
             scale: 1,
-            belly: false,
+            belly: 0,
             air: false,
             breathe: true,
         };
@@ -712,18 +727,26 @@ export class BoardView {
                 }
                 base.x = p.x;
                 base.y = p.y;
-                if (p.curve) {
-                    // Belly slide round the Slide's curve, a bit baffled.
-                    base.belly = true;
-                    base.mood = base.mood ?? 'confused';
-                } else {
-                    base.bob = Math.abs(Math.sin(u * TAU));
-                    base.walk = t * TAU * 2;
+                // Belly slide over a Slide (curved or straight): eases in as the cat reaches the
+                // ramp, full on it, eases out as it leaves. Purely visual.
+                const slide = this.slideAmount(m, u);
+                if (slide > 0) {
+                    base.belly = slide;
+                    if (slide > 0.4) base.mood = base.mood ?? 'surprised';
+                    // tilt along the direction of travel (nose down going down, up going up)
+                    const a = this.walkPoint(moves, i, Math.max(m.t0, t - 0.03));
+                    const b = this.walkPoint(moves, i, Math.min(m.t1 - 1e-4, t + 0.03));
+                    const vx = b.x - a.x;
+                    const vy = b.y - a.y;
+                    const slope = Math.max(-0.38, Math.min(0.38, Math.atan2(vy, Math.abs(vx) + 1e-6) * 0.6));
+                    base.rot = base.facing * (slope + 0.08) * slide;
                 }
-                // squash and stretch on landing after a flight
-                if (prev?.kind === 'fly' && t - m.t0 < 0.35) {
-                    const k = (t - m.t0) / 0.35;
-                    base.squash = 0.3 * (1 - k) * Math.cos(k * Math.PI * 1.5);
+                base.bob = Math.abs(Math.sin(u * TAU)) * (1 - slide);
+                base.walk = t * TAU * 2;
+                // a small, brief squash on landing after a flight (no stretch)
+                if (prev?.kind === 'fly' && t - m.t0 < 0.25) {
+                    const k = (t - m.t0) / 0.25;
+                    base.squash = 0.12 * (1 - k) * (1 - k);
                     base.bob = 0;
                 }
                 if (m.kind === 'exit' && u > 0.4) base.alpha = Math.max(0, 1 - (u - 0.4) / 0.6);
@@ -739,11 +762,10 @@ export class BoardView {
                 base.breathe = false;
                 base.mood = 'surprised';
                 if (u < 0.1) {
-                    // squished by the paw, then stretched by the launch
-                    base.squash = 0.35 * (1 - u / 0.1) - 0.15 * (u / 0.1);
+                    // squished by the paw (brief), back to normal shape for the flight
+                    base.squash = 0.3 * (1 - u / 0.1);
                 } else {
                     base.air = true;
-                    base.squash = -0.12 * Math.sin(u * Math.PI);
                     base.rot = m.dir % 2 === 0 ? (m.dir === 2 ? -1 : 1) * Math.sin(u * Math.PI) * 0.45 : Math.sin(u * TAU * 2) * 0.25;
                 }
                 if (!board.inside(m.tx, m.ty) && u > 0.55) base.alpha = Math.max(0, 1 - (u - 0.55) / 0.45);
@@ -797,7 +819,7 @@ export class BoardView {
                 base.x = from.x + (to.x - from.x) * u;
                 base.y = from.y + (to.y - from.y) * u;
                 base.lift = Math.sin(u * Math.PI) * S * 0.6;
-                base.squash = u < 0.18 ? 0.18 : -0.08 * Math.sin(u * Math.PI);
+                base.squash = u < 0.18 ? 0.14 * (1 - u / 0.18) : 0;
                 base.air = u > 0.15 && u < 0.8;
                 base.mood = 'happy';
                 return [{ d: base, inBox: u > 0.45 ? tr.box : undefined }];
@@ -941,6 +963,15 @@ export class BoardView {
     }
 
     /** Walking position, with smooth curves where the path turns (slides feel like slides). */
+    /** 0..1: how much the cat is on a Slide during this walk step (smooth at the tile edges). */
+    private slideAmount(m: Move, u: number): number {
+        let d = Infinity; // distance (in tiles along the path) to the middle of a Slide tile
+        if (this.slideTiles.has(`${m.tx},${m.ty}`)) d = 1 - u;
+        if (this.slideTiles.has(`${m.fx},${m.fy}`)) d = Math.min(d, u);
+        const k = Math.max(0, Math.min(1, (0.62 - d) / 0.3));
+        return k * k * (3 - 2 * k);
+    }
+
     private walkPoint(moves: Move[], i: number, t: number): { x: number; y: number; curve: boolean } {
         const m = moves[i];
         const d = m.t1 - m.t0;

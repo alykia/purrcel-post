@@ -7,7 +7,8 @@
     "dev": "vite --port 5175 --strictPort",
     "build": "vite build",
     "test": "tsx tools/levels.ts",
-    "typecheck": "tsc -p tsconfig.json"
+    "typecheck": "tsc -p tsconfig.json",
+    "deploy": "node tools/deploy.mjs"
   },
   "devDependencies": {
     "@types/node": "^20.17.6",
