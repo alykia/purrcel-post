@@ -169,10 +169,9 @@ export class Sfx {
             this.tone(200, 0.25, 'square', 0.06, 120, 0.2);
             return;
         }
-        // inflate... then POP
-        this.tone(160, 0.55, 'sine', 0.3, 420);
-        this.tone(320, 0.5, 'triangle', 0.06, 840);
-        this.pop(0.62);
+        // inflating "fwoooo" (the pop is played by the game when the cat reaches full chonk)
+        this.tone(160, 0.45, 'sine', 0.3, 420);
+        this.tone(320, 0.4, 'triangle', 0.06, 840);
     }
 
     pop(delay = 0): void {
@@ -181,6 +180,41 @@ export class Sfx {
         this.tone(900, 0.07, 'sine', 0.3, 200, delay);
     }
 
+    smol(min = false): void {
+        if (!this.ok('smol', 0.1)) return;
+        if (min) {
+            this.tone(500, 0.12, 'square', 0.05, 380);
+            this.tone(380, 0.16, 'square', 0.05, 300, 0.14);
+            return;
+        }
+        // zappy "pew-pew-pew" sliding down
+        for (let i = 0; i < 3; i++) this.tone(1500 - i * 250, 0.1, 'sawtooth', 0.05, 500 - i * 80, i * 0.13);
+        this.tone(900, 0.3, 'sine', 0.15, 1400, 0.4);
+    }
+    fluff(): void {
+        if (!this.ok('fluff', 0.1)) return;
+        // hair dryer whirr, then a soft poof
+        this.noise(0.45, 0.12, 2200);
+        this.tone(220, 0.4, 'triangle', 0.04, 260);
+        this.noise(0.18, 0.2, 900, 0.42);
+        this.tone(600, 0.2, 'sine', 0.15, 1100, 0.45);
+    }
+    fan(): void {
+        if (!this.ok('fan', 0.1)) return;
+        this.noise(0.7, 0.14, 1400);
+        this.tone(120, 0.6, 'triangle', 0.05, 180);
+        this.tone(500, 0.5, 'sine', 0.06, 900, 0.2);
+    }
+    warp(out = false): void {
+        if (!this.ok(out ? 'warpout' : 'warp', 0.05)) return;
+        if (out) {
+            this.tone(300, 0.18, 'sine', 0.18, 1200);
+            this.tone(600, 0.14, 'triangle', 0.06, 2000, 0.05);
+            return;
+        }
+        this.tone(1200, 0.25, 'sine', 0.18, 200);
+        this.tone(2000, 0.2, 'triangle', 0.05, 400, 0.04);
+    }
     copy(): void {
         if (!this.ok('copy', 0.1)) return;
         this.tone(880, 0.07, 'square', 0.06, undefined, 0);

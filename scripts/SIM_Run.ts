@@ -17,15 +17,27 @@
  *   - Paint Booth: sets the colour. Chonk Machine: one size up (large stays large).
  *   - Copycat: the cat and an identical copy leave along the two arrows (the original keeps
  *     going straight when one arrow points that way).
+ *   - Smol Machine: one size down (small stays small). Fluffifier: the cat becomes fluffy.
+ *   - Fan: blows the cat in the arrow's direction, floating up to FAN_RANGE tiles over floor
+ *     and puddles. It stops early in front of a crate, or on the first machine / box it reaches
+ *     (which then reacts as usual). Landing on a puddle = wet; blown off the board = lost.
+ *   - Teleporter: the cat vanishes and pops out of the other portal of the same pair, carrying
+ *     on in the same direction. A portal without its twin on the board does nothing.
  *   - Box: the cat hops in. It counts if the box still wants a cat exactly like it.
  *   - Cats never block each other.
+ *
+ * Success = every box got exactly its order and no box got a wrong cat. Spare cats (an extra
+ * copy that wandered off, bonked or got dizzy) do not spoil a delivery: creative solutions count.
+ *
+ * The same code also runs "probes" for the trajectory preview: one virtual cat that starts on a
+ * machine as if it had just arrived there (see simulate's opts.probe).
  */
-import { CatAttrs, CatColor, SIZES, sizeUp } from './DATA_Cats';
-import { LAUNCH_DISTANCE, MAX_CATS, MAX_TICKS, Placement, TIMING, copyExits, ComponentType } from './DATA_Components';
+import { CatAttrs, CatColor, SIZES, sizeDown, sizeUp } from './DATA_Cats';
+import { FAN_RANGE, LAUNCH_DISTANCE, MAX_CATS, MAX_TICKS, Placement, TIMING, copyExits, ComponentType } from './DATA_Components';
 import { Board, BoardBox } from './SIM_Board';
 import { Dir, DX, DY } from './SIM_Types';
 
-export type MoveKind = 'walk' | 'fly' | 'hold' | 'bump' | 'splash' | 'hop' | 'exit';
+export type MoveKind = 'walk' | 'fly' | 'hold' | 'bump' | 'splash' | 'hop' | 'exit' | 'float' | 'warp';
 
 export interface Move {
     t0: number;
@@ -78,6 +90,12 @@ export type EventType =
     | 'chonk'
     | 'chonkmax'
     | 'copy'
+    | 'smol'
+    | 'smolmin'
+    | 'fluff'
+    | 'fan'
+    | 'warp'
+    | 'warpout'
     | 'jam'
     | 'hop'
     | 'deliver'
@@ -98,7 +116,7 @@ export interface SimEvent {
     box?: string;
 }
 
-export type FailKind = 'color' | 'tooSmall' | 'tooBig' | 'colorSize' | 'overfull' | 'wrongBox' | 'bonk' | 'wet' | 'lost' | 'loop' | 'missing';
+export type FailKind = 'color' | 'tooSmall' | 'tooBig' | 'colorSize' | 'fluff' | 'overfull' | 'wrongBox' | 'bonk' | 'wet' | 'lost' | 'loop' | 'missing';
 
 export interface Fail {
     kind: FailKind;
@@ -121,6 +139,8 @@ export interface Outcome {
     fail?: Fail;
     fails: Fail[];
     boxes: BoxResult[];
+    /** Cats that did not end up in a box (allowed when the orders are complete). */
+    strays: number;
 }
 
 export interface SimResult {
@@ -129,6 +149,11 @@ export interface SimResult {
     outcome: Outcome;
     /** Tick at which everything has settled. */
     tEnd: number;
+}
+
+export interface SimOptions {
+    /** Instead of the level's doors: one cat that starts on (x, y) as if it just arrived there, moving in dir. */
+    probe?: { x: number; y: number; dir: Dir; attrs: CatAttrs };
 }
 
 interface Pending {
@@ -140,6 +165,8 @@ interface Pending {
     dir: Dir;
     attrs: CatAttrs;
     fromDoor: boolean;
+    /** Start by reacting to the tile it stands on (probes). */
+    onTile?: boolean;
 }
 
 interface Delivery {
@@ -151,9 +178,11 @@ interface Delivery {
 
 const key = (x: number, y: number) => `${x},${y}`;
 
-export function simulate(board: Board, placements: Placement[]): SimResult {
+export function simulate(board: Board, placements: Placement[], opts: SimOptions = {}): SimResult {
     const machines = new Map<string, Placement>();
     for (const p of placements) machines.set(key(p.x, p.y), p);
+    /** A teleporter's twin (same pair, other tile), if it is on the board. */
+    const twin = (m: Placement) => placements.find((q) => q !== m && q.type === 'teleporter' && (q.pair ?? 0) === (m.pair ?? 0) && (q.x !== m.x || q.y !== m.y));
 
     const cats: CatTrack[] = [];
     const events: SimEvent[] = [];
@@ -161,7 +190,11 @@ export function simulate(board: Board, placements: Placement[]): SimResult {
     const queue: Pending[] = [];
     let nextId = 0;
 
-    for (const d of board.doors) {
+    if (opts.probe) {
+        const pr = opts.probe;
+        queue.push({ id: nextId++, parent: null, t: 0, x: pr.x, y: pr.y, dir: pr.dir, attrs: { ...pr.attrs }, fromDoor: false, onTile: true });
+    }
+    for (const d of opts.probe ? [] : board.doors) {
         d.cats.forEach((a, i) => {
             queue.push({
                 id: nextId++,
@@ -274,6 +307,82 @@ export function simulate(board: Board, placements: Placement[]): SimResult {
                     mood('offended', 3.5);
                     return true;
                 }
+                case 'smol': {
+                    const min = attrs.size === 'small';
+                    ev(min ? 'smolmin' : 'smol');
+                    move('hold', TIMING.smol, x, y, 'smol');
+                    attrs.size = sizeDown(attrs.size);
+                    mood(min ? 'grumpy' : 'surprised', 2.5);
+                    return true;
+                }
+                case 'fluff': {
+                    ev('fluff');
+                    move('hold', TIMING.fluff, x, y, 'fluff');
+                    attrs.fluffy = true;
+                    mood('happy', 2.5);
+                    return true;
+                }
+                case 'fan': {
+                    const state = `F${x},${y},${m.dir},${attrs.color},${attrs.size},${!!attrs.fluffy}`;
+                    if (seen.has(state) || t > MAX_TICKS) {
+                        ev('loop');
+                        mood('dizzy', 99);
+                        finish('loop');
+                        return false;
+                    }
+                    seen.add(state);
+                    dir = m.dir;
+                    ev('fan', { dir });
+                    move('hold', TIMING.fanSpin, x, y, 'fan');
+                    // Where does the wind drop the cat?
+                    let k = 0;
+                    let fx = x;
+                    let fy = y;
+                    let stop: 'land' | 'enter' | 'off' = 'land';
+                    while (k < FAN_RANGE) {
+                        const nx = fx + DX[dir];
+                        const ny = fy + DY[dir];
+                        const nt = board.tile(nx, ny);
+                        if (nt === 'crate') break;
+                        k++;
+                        fx = nx;
+                        fy = ny;
+                        if (nt === null) {
+                            stop = 'off';
+                            break;
+                        }
+                        if (nt === 'box' || machines.has(key(nx, ny))) {
+                            stop = 'enter';
+                            break;
+                        }
+                    }
+                    if (k === 0) return true; // crate right in front: it just walks on (and bonks)
+                    mood('surprised', TIMING.floatTile * k + 0.3);
+                    move('float', TIMING.floatTile * k, fx, fy);
+                    if (stop === 'off') {
+                        ev('lost');
+                        finish('lost');
+                        return false;
+                    }
+                    if (stop === 'land' && board.tile(x, y) === 'puddle') {
+                        ev('splash');
+                        mood('grumpy', 99);
+                        finish('wet');
+                        return false;
+                    }
+                    ev('land');
+                    return arrive();
+                }
+                case 'teleporter': {
+                    const q = twin(m);
+                    if (!q) return true;
+                    ev('warp');
+                    move('hold', TIMING.warpIn, x, y, 'teleporter');
+                    move('warp', TIMING.warpOut, q.x, q.y);
+                    ev('warpout');
+                    // Pops out of the twin and carries on (the twin does not send it back).
+                    return true;
+                }
                 case 'copycat': {
                     ev('copy');
                     move('hold', TIMING.copy, x, y, 'copycat');
@@ -292,7 +401,8 @@ export function simulate(board: Board, placements: Placement[]): SimResult {
         };
 
         if (p.fromDoor) ev('door');
-        else mood('confused', 3.5);
+        else if (!p.onTile) mood('confused', 3.5);
+        if (p.onTile && !arrive()) return track;
 
         for (let guard = 0; guard < 1000; guard++) {
             // Same tile, direction and looks as before: this cat will go round forever.
@@ -345,7 +455,7 @@ export function simulate(board: Board, placements: Placement[]): SimResult {
     for (const d of deliveries) {
         const bi = board.boxes.indexOf(d.box);
         const wants = d.box.wants;
-        const wi = wants.findIndex((w, i) => filled[bi][i] < w.count && w.color === d.attrs.color && w.size === d.attrs.size);
+        const wi = wants.findIndex((w, i) => filled[bi][i] < w.count && wantMatches(w, d.attrs));
         const track = cats.find((c) => c.id === d.cat)!;
         if (wi >= 0) {
             filled[bi][wi]++;
@@ -364,10 +474,17 @@ export function simulate(board: Board, placements: Placement[]): SimResult {
         }
     }
     const tEnd = Math.max(1, ...cats.map((c) => c.tEnd)) + 0.2;
+    let missing = false;
     board.boxes.forEach((b, bi) => {
-        if (b.wants.some((w, wi) => filled[bi][wi] < w.count)) fails.push({ kind: 'missing', t: tEnd, x: b.x, y: b.y, box: b.id });
+        if (b.wants.some((w, wi) => filled[bi][wi] < w.count)) {
+            missing = true;
+            fails.push({ kind: 'missing', t: tEnd, x: b.x, y: b.y, box: b.id });
+        }
     });
     fails.sort((a, b) => a.t - b.t);
+    // Orders complete and nothing wrong in a box: delivered, whatever the spare cats are up to.
+    const wrongInBox = fails.some((f) => f.box !== undefined && f.kind !== 'missing');
+    const success = !missing && !wrongInBox;
     events.sort((a, b) => a.t - b.t);
 
     return {
@@ -375,20 +492,28 @@ export function simulate(board: Board, placements: Placement[]): SimResult {
         events,
         tEnd,
         outcome: {
-            success: fails.length === 0,
-            fail: fails[0],
-            fails,
+            success,
+            fail: success ? undefined : fails[0],
+            fails: success ? [] : fails,
+            strays: cats.filter((c) => c.end !== 'delivered').length,
             boxes: board.boxes.map((b, bi) => ({ id: b.id, filled: filled[bi] })),
         },
     };
 }
 
+/** Does a delivered cat match an order line? */
+export function wantMatches(w: { color: CatColor; size: string; fluffy?: boolean }, a: CatAttrs): boolean {
+    return w.color === a.color && w.size === a.size && !!w.fluffy === !!a.fluffy;
+}
+
 function classifyWrong(board: Board, d: Delivery): FailKind {
     const a = d.attrs;
     const wants = d.box.wants;
-    if (wants.some((w) => w.color === a.color && w.size === a.size)) return 'overfull';
-    if (board.boxes.some((b) => b !== d.box && b.wants.some((w) => w.color === a.color && w.size === a.size))) return 'wrongBox';
+    if (wants.some((w) => wantMatches(w, a))) return 'overfull';
+    if (board.boxes.some((b) => b !== d.box && b.wants.some((w) => wantMatches(w, a)))) return 'wrongBox';
     const w = wants[0];
+    if (!w) return 'overfull';
+    if (w.color === a.color && w.size === a.size) return 'fluff';
     const sizeCmp = SIZES.indexOf(a.size) - SIZES.indexOf(w.size);
     const colorOk = w.color === a.color;
     if (colorOk && sizeCmp < 0) return 'tooSmall';

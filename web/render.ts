@@ -2,30 +2,35 @@
  * BoardView: draws the board, machines, boxes and cats onto the canvas, and plays back a
  * SimResult at any time `runT` (in ticks). It also owns the board geometry (tile size,
  * screen <-> tile conversion) used by the input code.
+ *
+ * Layers, bottom to top:
+ *   floor, puddles, doors -> machines (open contraptions) + placement preview -> trajectory
+ *   preview -> crates / cats / boxes (depth sorted) -> effects -> badges.
+ * Machines are always BELOW cats, so a cat stays visible the whole time it is being slid,
+ * bopped, painted, inflated or copied. This is presentation only: positions come from the
+ * simulation's moves and never feed back into it.
  */
-import { CatAttrs } from '../scripts/DATA_Cats';
-import { LAUNCH_DISTANCE, Placement, TIMING } from '../scripts/DATA_Components';
+import { CatAttrs, CatColor, SIZE_SCALE } from '../scripts/DATA_Cats';
+import { ComponentType, Placement, TIMING } from '../scripts/DATA_Components';
 import { Board } from '../scripts/SIM_Board';
 import { CatTrack, Fail, Mood, Move, SimResult } from '../scripts/SIM_Run';
-import { DX, DY } from '../scripts/SIM_Types';
+import { Dir, DX, DY } from '../scripts/SIM_Types';
 import { drawCat } from './catArt';
 import { Fx } from './fx';
-import {
-    BoxLook,
-    drawBoxBack,
-    drawBoxFront,
-    drawCrate,
-    drawDoor,
-    drawFloorTile,
-    drawLaunchPreview,
-    drawMachine,
-    drawPad,
-    drawPuddle,
-    MachineLook,
-    rr,
-} from './machineArt';
+import { BoxLook, drawBoxBack, drawBoxFront, drawCrate, drawDoor, drawFloor, drawMachine, drawPuddle, MachineLook, rr } from './machineArt';
 
 export type Mode = 'edit' | 'run' | 'result';
+
+/** Translucent "it will go here" machine while dragging. */
+export interface Preview {
+    type: ComponentType;
+    dir: Dir;
+    color?: CatColor;
+    pair?: number;
+    x: number;
+    y: number;
+    ok: boolean;
+}
 
 export interface ViewState {
     board: Board;
@@ -37,11 +42,13 @@ export interface ViewState {
     /** Wall-clock seconds (idle animations). */
     time: number;
     selected: Placement | null;
-    /** Machine currently being dragged around (not drawn on the board). */
+    /** Machine currently being dragged around (not drawn in its old spot). */
     dragging: Placement | null;
-    hover: { x: number; y: number; ok: boolean } | null;
-    /** A tray piece is armed for tap-to-place: glow every free pad. */
-    armed: boolean;
+    preview: Preview | null;
+    /** Hint: where a reference machine goes (glowing outline). */
+    hintGhost: Placement | null;
+    /** Probe runs from the selected / dragged directional machine (edit mode only). */
+    trajectory: { x: number; y: number; sims: SimResult[] } | null;
     fails: Fail[] | null;
     /** Seconds since the waiting cat at door i was tapped. */
     doorPoke: number[];
@@ -60,6 +67,10 @@ interface CatDraw {
     rot: number;
     alpha: number;
     seed: number;
+    scale: number;
+    belly: boolean;
+    air: boolean;
+    breathe: boolean;
 }
 
 interface Busy {
@@ -69,6 +80,10 @@ interface Busy {
 }
 
 const TAU = Math.PI * 2;
+/** Tiles of path the trajectory preview shows past a machine (a hint, not the whole answer). */
+const TRAJ_TILES = 5;
+/** How far (in tiles) the two cats move apart on the Copycat before walking off. */
+const SPLIT = 0.28;
 
 export class BoardView {
     readonly canvas: HTMLCanvasElement;
@@ -99,11 +114,11 @@ export class BoardView {
         this.cssH = cssH;
         this.canvas.width = Math.round(cssW * this.dpr);
         this.canvas.height = Math.round(cssH * this.dpr);
-        const sides = new Set(board.doors.map((d) => d.side));
-        const m = (side: string) => (sides.has(side as never) ? 1.05 : 0.32);
+        const sides = new Set<string>(board.doors.map((d) => d.side));
+        const m = (side: string) => (sides.has(side) ? 1.05 : 0.32);
         const mL = m('left');
         const mR = m('right');
-        const mT = Math.max(m('top'), 0.75); // tall machines and cats overhang the top row
+        const mT = Math.max(m('top'), 0.85); // frames, cats and flying cats overhang the top row
         const mB = m('bottom');
         const S = Math.min(cssW / (board.w + mL + mR), cssH / (board.h + mT + mB), 96);
         this.S = Math.floor(S);
@@ -133,12 +148,13 @@ export class BoardView {
         const { board } = st;
         this.curSim = st.sim;
         const S = this.S;
+        const playing = st.mode !== 'edit';
         ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
         ctx.clearRect(0, 0, this.cssW, this.cssH);
         this.shake = Math.max(0, this.shake - dt * 30);
         if (this.shake > 0) ctx.translate((Math.random() - 0.5) * this.shake, (Math.random() - 0.5) * this.shake);
 
-        // ---- table + floor ----
+        // ---- table + floor (one open surface, no grid) ----
         const bx = this.ox;
         const by = this.oy;
         const bw = board.w * S;
@@ -155,16 +171,7 @@ export class BoardView {
         ctx.save();
         rr(ctx, bx, by, bw, bh, S * 0.12);
         ctx.clip();
-        const occupied = new Set(st.placements.filter((p) => p !== st.dragging).map((p) => `${p.x},${p.y}`));
-        const glow = st.armed || (st.dragging !== null && st.mode === 'edit') ? 0.5 + 0.5 * Math.sin(st.time * 6) : 0;
-        for (let y = 0; y < board.h; y++) {
-            for (let x = 0; x < board.w; x++) {
-                const px = bx + x * S;
-                const py = by + y * S;
-                drawFloorTile(ctx, px, py, S, (x + y) % 2 === 1);
-                if (board.tiles[y][x] === 'pad') drawPad(ctx, px, py, S, st.mode === 'edit' && !occupied.has(`${x},${y}`) ? glow : 0);
-            }
-        }
+        drawFloor(ctx, bx, by, bw, bh, S);
         for (let y = 0; y < board.h; y++) {
             for (let x = 0; x < board.w; x++) {
                 if (board.tiles[y][x] === 'puddle') {
@@ -175,24 +182,44 @@ export class BoardView {
         }
         ctx.restore();
 
-        // ---- doors ----
+        // ---- doors (+ a "keep clear" mark on the doorway while placing) ----
         for (const d of board.doors) {
             const c = this.cellCenter(d.x, d.y);
             drawDoor(ctx, c.x - DX[d.dir] * S * 0.5, c.y - DY[d.dir] * S * 0.5, d.dir, S, st.time);
+            if (st.preview && !playing) {
+                ctx.save();
+                ctx.strokeStyle = 'rgba(217,147,74,0.7)';
+                ctx.lineWidth = Math.max(1.5, S * 0.03);
+                ctx.setLineDash([S * 0.08, S * 0.07]);
+                rr(ctx, c.x - S * 0.42, c.y - S * 0.42, S * 0.84, S * 0.84, S * 0.22);
+                ctx.stroke();
+                ctx.restore();
+            }
         }
 
-        // ---- hover highlight under everything else ----
-        if (st.hover) {
-            const c = this.cellCenter(st.hover.x, st.hover.y);
-            ctx.fillStyle = st.hover.ok ? 'rgba(110,215,120,0.45)' : 'rgba(240,90,90,0.4)';
-            ctx.strokeStyle = st.hover.ok ? '#4fbf5a' : '#e05050';
-            ctx.lineWidth = Math.max(2, S * 0.05);
-            rr(ctx, c.x - S * 0.46, c.y - S * 0.46, S * 0.92, S * 0.92, S * 0.2);
-            ctx.fill();
-            ctx.stroke();
+        // ---- machines: always under the cats ----
+        const busyMap = st.sim && playing ? this.busyMap(st.sim) : null;
+        const machines = st.placements.filter((p) => p !== st.dragging).sort((a, b) => a.y - b.y);
+        for (const p of machines) {
+            const c = this.cellCenter(p.x, p.y);
+            const look: MachineLook = { type: p.type, dir: p.dir, color: p.color, fixed: p.fixed, t: st.time, busy: null, pair: p.pair };
+            if (busyMap) {
+                const b = busyMap
+                    .get(`${p.x},${p.y}`)
+                    ?.filter((e) => st.runT >= e.t0 && st.runT < e.t0 + e.dur)
+                    .pop();
+                if (b) look.busy = { kind: b.kind, u: (st.runT - b.t0) / b.dur };
+            }
+            if (st.selected === p && !playing) this.drawSelection(c.x, c.y, st.time);
+            drawMachine(ctx, c.x, c.y, S, look);
         }
+        if (st.preview && !playing) this.drawPreview(st.preview, st.time);
+        if (st.hintGhost && !playing) this.drawHintGhost(st.hintGhost, st.time);
 
-        // ---- depth-sorted objects ----
+        // ---- trajectory preview (edit mode only) ----
+        if (st.trajectory && !playing) this.drawTrajectory(st.trajectory, st.placements, st.dragging, board, st.time);
+
+        // ---- depth-sorted: crates, cats, boxes ----
         const items: { depth: number; draw: () => void }[] = [];
         for (let y = 0; y < board.h; y++) {
             for (let x = 0; x < board.w; x++) {
@@ -202,76 +229,43 @@ export class BoardView {
                 }
             }
         }
-        const busyMap = st.sim && st.mode !== 'edit' ? this.busyMap(st.sim) : null;
-        for (const p of st.placements) {
-            if (p === st.dragging) continue;
-            const c = this.cellCenter(p.x, p.y);
-            const look: MachineLook = { type: p.type, dir: p.dir, color: p.color, fixed: p.fixed, t: st.time, busy: null };
-            if (busyMap) {
-                const list = busyMap.get(`${p.x},${p.y}`);
-                const b = list?.filter((e) => st.runT >= e.t0 && st.runT < e.t0 + e.dur).pop();
-                if (b) look.busy = { kind: b.kind, u: (st.runT - b.t0) / b.dur };
-            }
-            items.push({ depth: c.y + S * 0.3, draw: () => drawMachine(ctx, c.x, c.y, S, look) });
-        }
-
-        // cats
-        const catsInBox = new Map<string, { track: CatTrack; d: CatDraw }[]>();
-        if (st.sim && st.mode !== 'edit') {
+        const catsInBox = new Map<string, CatDraw[]>();
+        if (st.sim && playing) {
             for (const tr of st.sim.cats) {
-                const r = this.catAt(tr, st.runT, st.time, board);
-                if (!r) continue;
-                if (r.inBox) {
-                    const list = catsInBox.get(r.inBox) ?? [];
-                    list.push({ track: tr, d: r.d });
-                    catsInBox.set(r.inBox, list);
-                    continue;
+                for (const r of this.catDraws(tr, st.runT, board)) {
+                    if (r.inBox) {
+                        const list = catsInBox.get(r.inBox) ?? [];
+                        list.push(r.d);
+                        catsInBox.set(r.inBox, list);
+                        continue;
+                    }
+                    const d = r.d;
+                    items.push({ depth: d.lift > S * 0.2 ? 1e6 + d.y : d.y + S * 0.12, draw: () => this.drawCatAt(d, st.time) });
                 }
-                const d = r.d;
-                items.push({ depth: d.lift > S * 0.2 ? 1e6 + d.y : d.y, draw: () => this.drawCatAt(d, st.time) });
             }
         }
         // cats waiting at the doors (edit mode, or not yet released during the run)
         board.doors.forEach((door, di) => {
-            const first = st.sim && st.mode !== 'edit' ? st.sim.cats.find((c) => c.parent === null && c.moves[0]?.fx === door.ox && c.moves[0]?.fy === door.oy && c.t0 > st.runT) : null;
-            const waiting = st.mode === 'edit' ? door.cats[0] : first ? first.moves[0].attrs : null;
+            const first = st.sim && playing ? st.sim.cats.find((c) => c.parent === null && c.moves[0]?.fx === door.ox && c.moves[0]?.fy === door.oy && c.t0 > st.runT) : null;
+            const waiting = !playing ? door.cats[0] : first ? first.moves[0].attrs : null;
             if (!waiting) return;
             const g = this.ground(door.ox, door.oy);
             const poke = st.doorPoke[di] ?? 99;
             const hop = poke < 0.4 ? Math.sin((poke / 0.4) * Math.PI) * S * 0.25 : 0;
             const d: CatDraw = {
+                ...this.baseDraw(di * 3.1),
                 x: g.x + DX[door.dir] * S * 0.12,
                 y: g.y,
                 lift: hop,
                 attrs: waiting,
                 facing: door.dir === 2 ? -1 : 1,
-                bob: 0,
-                walk: 0,
                 mood: poke < 1.2 ? 'happy' : null,
-                squash: Math.sin(st.time * 2.4 + di) * 0.025,
-                rot: 0,
-                alpha: 1,
-                seed: di * 3.1,
+                squash: poke < 0.12 ? 0.2 : 0,
             };
             items.push({ depth: d.y, draw: () => this.drawCatAt(d, st.time) });
-            const queued = st.mode === 'edit' ? door.cats.length : 0;
-            if (queued > 1) {
-                items.push({
-                    depth: 2e6,
-                    draw: () => {
-                        ctx.font = `900 ${S * 0.22}px ui-rounded, "Arial Rounded MT Bold", sans-serif`;
-                        ctx.textAlign = 'center';
-                        ctx.lineWidth = 3;
-                        ctx.strokeStyle = '#fff';
-                        ctx.strokeText(`×${queued}`, d.x + S * 0.3, d.y - S * 0.7);
-                        ctx.fillStyle = '#6b3d1f';
-                        ctx.fillText(`×${queued}`, d.x + S * 0.3, d.y - S * 0.7);
-                    },
-                });
-            }
+            const queued = !playing ? door.cats.length : 0;
+            if (queued > 1) items.push({ depth: 2e6, draw: () => this.label(`×${queued}`, d.x + S * 0.3, d.y - S * 0.7, '#6b3d1f', S * 0.22) });
         });
-
-        // boxes (with the cats inside them)
         for (const box of board.boxes) {
             const c = this.cellCenter(box.x, box.y);
             const look: BoxLook = {
@@ -281,11 +275,9 @@ export class BoardView {
                 wantColor: box.wants[0].color,
                 wantCount: box.wants.reduce((n, w) => n + w.count, 0),
             };
-            if (st.sim && st.mode !== 'edit') {
+            if (st.sim && playing) {
                 for (const e of st.sim.events) {
-                    if ((e.type === 'deliver' || e.type === 'wrong') && e.box === box.id && e.t <= st.runT) {
-                        look.bump = Math.max(look.bump, 1 - (st.runT - e.t) / 1.2);
-                    }
+                    if ((e.type === 'deliver' || e.type === 'wrong') && e.box === box.id && e.t <= st.runT) look.bump = Math.max(look.bump, 1 - (st.runT - e.t) / 1.2);
                 }
             }
             const inside = catsInBox.get(box.id) ?? [];
@@ -293,39 +285,18 @@ export class BoardView {
                 depth: c.y + S * 0.36,
                 draw: () => {
                     drawBoxBack(ctx, c.x, c.y, S, look);
-                    for (const { d } of inside) this.drawCatAt(d, st.time);
+                    for (const d of inside) this.drawCatAt(d, st.time);
                     drawBoxFront(ctx, c.x, c.y, S, look, st.time);
                 },
             });
-            if (st.sim && st.mode !== 'edit') {
-                const total = look.wantCount;
+            if (st.sim && playing) {
                 const got = st.sim.events.filter((e) => e.type === 'deliver' && e.box === box.id && e.t <= st.runT).length;
                 const wrong = st.sim.events.some((e) => e.type === 'wrong' && e.box === box.id && e.t <= st.runT);
-                items.push({ depth: 3e6, draw: () => this.drawBoxBadge(c.x + S * 0.3, c.y - S * 0.42, got, total, wrong) });
+                items.push({ depth: 3e6, draw: () => this.drawBoxBadge(c.x + S * 0.3, c.y - S * 0.42, got, look.wantCount, wrong) });
             }
         }
-
         items.sort((a, b) => a.depth - b.depth);
         for (const it of items) it.draw();
-
-        // ---- edit-mode overlays ----
-        if (st.mode === 'edit') {
-            for (const p of st.placements) {
-                if (p.type !== 'launcher' || p === st.dragging) continue;
-                this.drawLaunchArc(p, board, st.time);
-            }
-            if (st.selected && st.selected !== st.dragging) {
-                const c = this.cellCenter(st.selected.x, st.selected.y);
-                ctx.save();
-                ctx.strokeStyle = '#ffb020';
-                ctx.lineWidth = Math.max(2.5, S * 0.06);
-                ctx.setLineDash([S * 0.12, S * 0.08]);
-                ctx.lineDashOffset = -st.time * S * 0.5;
-                rr(ctx, c.x - S * 0.5, c.y - S * 0.5, S, S, S * 0.22);
-                ctx.stroke();
-                ctx.restore();
-            }
-        }
 
         // ---- failure markers ----
         if (st.fails && st.mode === 'result') {
@@ -344,13 +315,214 @@ export class BoardView {
         this.fx.draw(ctx);
     }
 
-    drawLaunchArc(p: Placement, board: Board, time: number): void {
-        const lx = p.x + DX[p.dir] * LAUNCH_DISTANCE;
-        const ly = p.y + DY[p.dir] * LAUNCH_DISTANCE;
-        const t = board.tile(lx, ly);
-        const a = this.cellCenter(p.x, p.y);
-        const b = this.cellCenter(lx, ly);
-        drawLaunchPreview(this.ctx, a.x, a.y, b.x, b.y, this.S, time, t === null || t === 'crate' || t === 'puddle');
+    // ------------------------------------------------------------------ edit overlays
+
+    private drawSelection(x: number, y: number, time: number): void {
+        const ctx = this.ctx;
+        const S = this.S;
+        ctx.save();
+        ctx.fillStyle = 'rgba(255,190,60,0.18)';
+        ctx.strokeStyle = '#ffb020';
+        ctx.lineWidth = Math.max(2.5, S * 0.055);
+        ctx.setLineDash([S * 0.12, S * 0.08]);
+        ctx.lineDashOffset = -time * S * 0.5;
+        ctx.beginPath();
+        ctx.ellipse(x, y + S * 0.05, S * 0.56, S * 0.5, 0, 0, TAU);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+    }
+
+    private drawHintGhost(p: Placement, time: number): void {
+        const ctx = this.ctx;
+        const S = this.S;
+        const c = this.cellCenter(p.x, p.y);
+        const pulse = 0.5 + 0.5 * Math.sin(time * 5);
+        ctx.save();
+        ctx.strokeStyle = '#ffd23f';
+        ctx.fillStyle = `rgba(255,226,110,${0.18 + 0.15 * pulse})`;
+        ctx.lineWidth = Math.max(2.5, S * 0.06);
+        ctx.setLineDash([S * 0.1, S * 0.07]);
+        ctx.lineDashOffset = -time * S * 0.4;
+        ctx.beginPath();
+        ctx.ellipse(c.x, c.y + S * 0.05, S * (0.55 + 0.04 * pulse), S * (0.5 + 0.04 * pulse), 0, 0, TAU);
+        ctx.fill();
+        ctx.stroke();
+        ctx.globalAlpha = 0.45 + 0.2 * pulse;
+        drawMachine(ctx, c.x, c.y, S, { type: p.type, dir: p.dir, color: p.color, t: time, pair: p.pair });
+        ctx.restore();
+    }
+
+    private drawPreview(p: Preview, time: number): void {
+        const ctx = this.ctx;
+        const S = this.S;
+        const c = this.cellCenter(p.x, p.y);
+        ctx.save();
+        const pulse = 0.85 + 0.15 * Math.sin(time * 8);
+        ctx.fillStyle = p.ok ? `rgba(90,205,115,${0.32 * pulse})` : `rgba(235,80,80,${0.32 * pulse})`;
+        ctx.strokeStyle = p.ok ? '#3fae5c' : '#d94a4a';
+        ctx.lineWidth = Math.max(2, S * 0.045);
+        ctx.beginPath();
+        ctx.ellipse(c.x, c.y + S * 0.05, S * 0.52, S * 0.46, 0, 0, TAU);
+        ctx.fill();
+        ctx.stroke();
+        ctx.globalAlpha = p.ok ? 0.6 : 0.32;
+        drawMachine(ctx, c.x, c.y, S, { type: p.type, dir: p.dir, color: p.color, t: time, pair: p.pair });
+        ctx.restore();
+    }
+
+    /**
+     * The next few tiles a cat would travel from this machine, taken from probe runs of the real
+     * simulation. Stops at the next machine or box, so it hints without solving the level.
+     */
+    private drawTrajectory(tj: { x: number; y: number; sims: SimResult[] }, placements: Placement[], dragging: Placement | null, board: Board, time: number): void {
+        const S = this.S;
+        const other = (x: number, y: number) => (x !== tj.x || y !== tj.y) && placements.some((p) => p !== dragging && p.x === x && p.y === y);
+        for (const sim of tj.sims) {
+            for (const tr of sim.cats) {
+                const pts: { x: number; y: number }[] = [this.cellCenter(tj.x, tj.y)];
+                let end: 'more' | 'bad' | 'target' | 'none' = 'none';
+                let tiles = 0;
+                let lastDir: Dir = tr.moves[0]?.dir ?? 0;
+                for (const m of tr.moves) {
+                    if (m.kind === 'hold') continue;
+                    lastDir = m.dir;
+                    if (m.kind === 'bump' || m.kind === 'splash') {
+                        pts.push(this.cellCenter(m.fx + DX[m.dir] * 0.45, m.fy + DY[m.dir] * 0.45));
+                        end = 'bad';
+                        break;
+                    }
+                    if (m.kind === 'hop') {
+                        pts.push(this.cellCenter(m.tx, m.ty));
+                        end = 'target';
+                        break;
+                    }
+                    const b = this.cellCenter(m.tx, m.ty);
+                    if (m.kind === 'warp') {
+                        // dotted path breaks: draw this leg, then restart at the twin portal
+                        this.drawDots(pts.splice(0), time, 'none', m.dir);
+                        pts.push(b);
+                        continue;
+                    }
+                    if (m.kind === 'float') {
+                        const a = this.cellCenter(m.fx, m.fy);
+                        const n = Math.max(4, Math.round(Math.hypot(m.tx - m.fx, m.ty - m.fy) * 4));
+                        for (let i = 1; i <= n; i++) {
+                            const u = i / n;
+                            pts.push({ x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u - S * 0.4 * Math.min(1, u * 4, (1 - u) * 4) });
+                        }
+                    } else if (m.kind === 'fly') {
+                        const a = this.cellCenter(m.fx, m.fy);
+                        for (let i = 1; i <= 12; i++) {
+                            const u = i / 12;
+                            pts.push({ x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u - Math.sin(u * Math.PI) * S * 1.35 });
+                        }
+                    } else pts.push(b);
+                    tiles += m.kind === 'float' ? Math.abs(m.tx - m.fx) + Math.abs(m.ty - m.fy) : 1;
+                    if (!board.inside(m.tx, m.ty)) {
+                        end = 'bad';
+                        break;
+                    }
+                    const t = board.tile(m.tx, m.ty);
+                    if (t === 'crate' || t === 'puddle') {
+                        end = 'bad';
+                        break;
+                    }
+                    if (t === 'box' || other(m.tx, m.ty)) {
+                        end = 'target';
+                        break;
+                    }
+                    if (tiles >= TRAJ_TILES) {
+                        end = 'more';
+                        break;
+                    }
+                }
+                if (end === 'none') end = tr.end === 'delivered' ? 'target' : tr.end === 'loop' ? 'more' : 'bad';
+                this.drawDots(pts, time, end, lastDir);
+            }
+        }
+    }
+
+    private drawDots(pts: { x: number; y: number }[], time: number, end: 'more' | 'bad' | 'target' | 'none', dir: Dir): void {
+        const ctx = this.ctx;
+        const S = this.S;
+        if (pts.length < 2) return;
+        // a dot every ~0.22 tile along the polyline, marching forward, fading out
+        const step = S * 0.22;
+        let total = 0;
+        const segs: number[] = [];
+        for (let i = 1; i < pts.length; i++) {
+            const l = Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+            segs.push(l);
+            total += l;
+        }
+        const off = (time * S * 0.6) % step;
+        ctx.save();
+        for (let dpos = off + S * 0.32; dpos < total - S * 0.06; dpos += step) {
+            let rem = dpos;
+            let i = 0;
+            while (i < segs.length - 1 && rem > segs[i]) rem -= segs[i++];
+            const u = segs[i] ? rem / segs[i] : 0;
+            const x = pts[i].x + (pts[i + 1].x - pts[i].x) * u;
+            const y = pts[i].y + (pts[i + 1].y - pts[i].y) * u;
+            ctx.globalAlpha = 0.95 - (dpos / total) * 0.5;
+            ctx.fillStyle = '#fff';
+            ctx.strokeStyle = 'rgba(107,61,31,0.55)';
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.arc(x, y, Math.max(2, S * 0.045), 0, TAU);
+            ctx.fill();
+            ctx.stroke();
+        }
+        ctx.globalAlpha = 0.9;
+        const e = pts[pts.length - 1];
+        if (end === 'none') {
+            // end of a leg (a teleport): a small portal ring
+            ctx.strokeStyle = 'rgba(166,107,255,0.8)';
+            ctx.lineWidth = Math.max(2, S * 0.04);
+            ctx.beginPath();
+            ctx.ellipse(e.x, e.y, S * 0.14, S * 0.1, 0, 0, TAU);
+            ctx.stroke();
+        } else if (end === 'bad') {
+            ctx.strokeStyle = '#e04050';
+            ctx.lineWidth = Math.max(2.5, S * 0.05);
+            const r = S * 0.1;
+            ctx.beginPath();
+            ctx.moveTo(e.x - r, e.y - r);
+            ctx.lineTo(e.x + r, e.y + r);
+            ctx.moveTo(e.x + r, e.y - r);
+            ctx.lineTo(e.x - r, e.y + r);
+            ctx.stroke();
+        } else if (end === 'target') {
+            ctx.strokeStyle = 'rgba(107,61,31,0.6)';
+            ctx.lineWidth = Math.max(2, S * 0.04);
+            ctx.beginPath();
+            ctx.ellipse(e.x, e.y, S * 0.2, S * 0.14, 0, 0, TAU);
+            ctx.stroke();
+        } else {
+            ctx.fillStyle = 'rgba(107,61,31,0.55)';
+            ctx.translate(e.x, e.y);
+            ctx.rotate((dir * Math.PI) / 2);
+            ctx.beginPath();
+            ctx.moveTo(S * 0.12, 0);
+            ctx.lineTo(-S * 0.04, -S * 0.1);
+            ctx.lineTo(-S * 0.04, S * 0.1);
+            ctx.closePath();
+            ctx.fill();
+        }
+        ctx.restore();
+    }
+
+    private label(txt: string, x: number, y: number, color: string, size: number): void {
+        const ctx = this.ctx;
+        ctx.font = `900 ${size}px ui-rounded, "Arial Rounded MT Bold", sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = '#fff';
+        ctx.strokeText(txt, x, y);
+        ctx.fillStyle = color;
+        ctx.fillText(txt, x, y);
     }
 
     private drawBoxBadge(x: number, y: number, got: number, total: number, wrong: boolean): void {
@@ -384,6 +556,10 @@ export class BoardView {
             alpha: d.alpha,
             seed: d.seed,
             lift: d.lift,
+            scale: d.scale,
+            belly: d.belly,
+            air: d.air,
+            breathe: d.breathe,
         });
     }
 
@@ -392,12 +568,12 @@ export class BoardView {
     private busyMap(sim: SimResult): Map<string, Busy[]> {
         let m = this.busyCache.get(sim);
         if (m) return m;
-        m = new Map();
+        const map = new Map<string, Busy[]>();
         const add = (x: number, y: number, b: Busy) => {
             const k = `${x},${y}`;
-            const l = m!.get(k) ?? [];
+            const l = map.get(k) ?? [];
             l.push(b);
-            m!.set(k, l);
+            map.set(k, l);
         };
         for (const e of sim.events) {
             switch (e.type) {
@@ -420,10 +596,27 @@ export class BoardView {
                 case 'copy':
                     add(e.x, e.y, { kind: 'copy', t0: e.t, dur: TIMING.copy });
                     break;
+                case 'smol':
+                case 'smolmin':
+                    add(e.x, e.y, { kind: e.type, t0: e.t, dur: TIMING.smol });
+                    break;
+                case 'fluff':
+                    add(e.x, e.y, { kind: 'fluff', t0: e.t, dur: TIMING.fluff });
+                    break;
+                case 'fan':
+                    add(e.x, e.y, { kind: 'fan', t0: e.t, dur: TIMING.fanSpin + 1.2 });
+                    break;
+                case 'warp':
+                    add(e.x, e.y, { kind: 'warp', t0: e.t, dur: TIMING.warpIn });
+                    break;
+                case 'warpout':
+                    add(e.x, e.y, { kind: 'warp', t0: e.t - TIMING.warpOut, dur: TIMING.warpOut + 0.2 });
+                    break;
                 default:
             }
         }
-        this.busyCache.set(sim, m);
+        this.busyCache.set(sim, map);
+        m = map;
         return m;
     }
 
@@ -441,71 +634,98 @@ export class BoardView {
         return f;
     }
 
-    /** Where / how a cat is drawn at time t (null = not visible). */
-    private catAt(tr: CatTrack, t: number, time: number, board: Board): { d: CatDraw; inBox?: string } | null {
-        const S = this.S;
-        if (t < tr.t0) return null; // waiting at a door (drawn separately) or not copied yet
-        const moves = tr.moves;
-        let i = moves.findIndex((m) => t >= m.t0 && t < m.t1);
-        const facings = this.facings(tr);
-        const mood = this.moodAt(tr, t);
-        const base: CatDraw = {
+    private baseDraw(seed: number): CatDraw {
+        return {
             x: 0,
             y: 0,
             lift: 0,
-            attrs: tr.attrs,
+            attrs: { color: 'white', size: 'medium' },
             facing: 1,
             bob: 0,
             walk: 0,
-            mood,
+            mood: null,
             squash: 0,
             rot: 0,
             alpha: 1,
-            seed: tr.id * 1.37,
+            seed,
+            scale: 1,
+            belly: false,
+            air: false,
+            breathe: true,
         };
+    }
+
+    /** How a cat (or, while being copied, the pair of cats) is drawn at time t. */
+    private catDraws(tr: CatTrack, t: number, board: Board): { d: CatDraw; inBox?: string }[] {
+        const S = this.S;
+        if (t < tr.t0 || tr.moves.length === 0) return [];
+        // A fresh copy is drawn by its parent's split animation until it walks off.
+        const moves = tr.moves;
+        const i = moves.findIndex((m) => t >= m.t0 && t < m.t1);
+        const facings = this.facings(tr);
+        const base: CatDraw = { ...this.baseDraw(tr.id * 1.37), attrs: tr.attrs, mood: this.moodAt(tr, t) };
 
         if (i < 0) {
             // Finished.
-            if (t < tr.t0 || moves.length === 0) return null;
             base.facing = facings[facings.length - 1] ?? 1;
-            base.attrs = tr.attrs;
-            if (tr.end === 'lost') return null;
+            if (tr.end === 'lost') return [];
             if (tr.end === 'delivered' && tr.box) {
                 const p = this.boxSpot(tr, board);
                 base.x = p.x;
                 base.y = p.y;
-                base.squash = Math.sin(time * 2 + tr.id) * 0.03;
-                return { d: base, inBox: tr.box };
+                // soft landing bounce, then content breathing with the head poking out
+                const since = t - tr.tEnd;
+                base.squash = since < 1.6 ? 0.24 * Math.exp(-since * 3) * Math.cos(since * 14) : 0;
+                if (tr.correct !== false) base.mood = 'happy';
+                return [{ d: base, inBox: tr.box }];
             }
             const g = this.ground(tr.ex, tr.ey);
             base.x = g.x;
             base.y = g.y;
             if (tr.end === 'bonk' && board.tile(tr.ex, tr.ey) === 'crate') base.y -= S * 0.45; // sat on a crate after a bad landing
             if (tr.end === 'wet' && board.tile(tr.ex, tr.ey) === 'puddle') base.y += S * 0.04;
-            base.squash = 0.08 + Math.sin(time * 2 + tr.id) * 0.03;
-            return { d: base };
+            base.squash = 0.06;
+            return [{ d: base }];
         }
 
         const m = moves[i];
         const u = (t - m.t0) / (m.t1 - m.t0);
         base.facing = facings[i];
         base.attrs = m.attrs;
+        const prev = moves[i - 1];
         const next = moves[i + 1];
 
         switch (m.kind) {
             case 'walk':
             case 'exit': {
-                let p: { x: number; y: number };
+                base.breathe = false;
+                let p: { x: number; y: number; curve: boolean };
+                const fromCopy = (i === 0 && tr.parent !== null) || (prev?.kind === 'hold' && prev.inside === 'copycat');
                 if (next?.kind === 'hop') {
                     // Stop at the box's edge, then hop in.
-                    p = lerpP(this.ground(m.fx, m.fy), this.ground(m.fx + (m.tx - m.fx) * 0.5, m.fy + (m.ty - m.fy) * 0.5), u);
+                    p = { ...lerpP(this.ground(m.fx, m.fy), this.ground(m.fx + (m.tx - m.fx) * 0.5, m.fy + (m.ty - m.fy) * 0.5), u), curve: false };
+                } else if (fromCopy) {
+                    // Carry on from where the split left this cat (no snap back to the middle).
+                    p = { ...lerpP(this.ground(m.fx + DX[m.dir] * SPLIT, m.fy + DY[m.dir] * SPLIT), this.ground(m.tx, m.ty), u), curve: false };
                 } else {
                     p = this.walkPoint(moves, i, t);
                 }
                 base.x = p.x;
                 base.y = p.y;
-                base.bob = Math.abs(Math.sin(u * TAU));
-                base.walk = t * TAU * 2;
+                if (p.curve) {
+                    // Belly slide round the Slide's curve, a bit baffled.
+                    base.belly = true;
+                    base.mood = base.mood ?? 'confused';
+                } else {
+                    base.bob = Math.abs(Math.sin(u * TAU));
+                    base.walk = t * TAU * 2;
+                }
+                // squash and stretch on landing after a flight
+                if (prev?.kind === 'fly' && t - m.t0 < 0.35) {
+                    const k = (t - m.t0) / 0.35;
+                    base.squash = 0.3 * (1 - k) * Math.cos(k * Math.PI * 1.5);
+                    base.bob = 0;
+                }
                 if (m.kind === 'exit' && u > 0.4) base.alpha = Math.max(0, 1 - (u - 0.4) / 0.6);
                 break;
             }
@@ -516,19 +736,46 @@ export class BoardView {
                 base.x = a.x + (b.x - a.x) * e;
                 base.y = a.y + (b.y - a.y) * e;
                 base.lift = Math.sin(u * Math.PI) * S * 1.35;
-                base.rot = u * TAU * (m.dir === 2 ? -1 : 1);
-                base.squash = -0.12 * Math.sin(u * Math.PI);
+                base.breathe = false;
+                base.mood = 'surprised';
+                if (u < 0.1) {
+                    // squished by the paw, then stretched by the launch
+                    base.squash = 0.35 * (1 - u / 0.1) - 0.15 * (u / 0.1);
+                } else {
+                    base.air = true;
+                    base.squash = -0.12 * Math.sin(u * Math.PI);
+                    base.rot = m.dir % 2 === 0 ? (m.dir === 2 ? -1 : 1) * Math.sin(u * Math.PI) * 0.45 : Math.sin(u * TAU * 2) * 0.25;
+                }
                 if (!board.inside(m.tx, m.ty) && u > 0.55) base.alpha = Math.max(0, 1 - (u - 0.55) / 0.45);
                 break;
             }
-            case 'hold': {
-                if (m.inside) return null; // inside a machine: the machine is drawn busy
-                const g = this.ground(m.fx, m.fy);
-                // Launcher wind-up: crouch and tremble.
-                base.x = g.x + Math.sin(time * 70) * S * 0.015;
-                base.y = g.y;
-                base.squash = 0.18 * Math.min(1, u * 2);
+            case 'hold':
+                return this.holdDraws(tr, m, u, base, next, t);
+            case 'float': {
+                // Carried by the wind: floats along, legs out, wobbling.
+                const a = this.ground(m.fx, m.fy);
+                const b = this.ground(m.tx, m.ty);
+                base.x = a.x + (b.x - a.x) * u;
+                base.y = a.y + (b.y - a.y) * u;
+                const up = Math.min(1, u * 5, (1 - u) * 5);
+                base.lift = S * (0.5 + 0.08 * Math.sin(t * 9)) * up;
+                base.air = true;
+                base.breathe = false;
+                base.rot = Math.sin(t * 7 + tr.id) * 0.25;
                 base.mood = 'surprised';
+                if (!board.inside(m.tx, m.ty) && u > 0.6) base.alpha = Math.max(0, 1 - (u - 0.6) / 0.4);
+                break;
+            }
+            case 'warp': {
+                // Pops out of the twin portal.
+                const b = this.ground(m.tx, m.ty);
+                base.x = b.x;
+                base.y = b.y;
+                base.scale = Math.max(0.05, easeOutBack(u));
+                base.lift = S * 0.15 * Math.sin(u * Math.PI);
+                base.rot = (1 - u) * 3;
+                base.mood = 'surprised';
+                base.breathe = false;
                 break;
             }
             case 'bump':
@@ -539,8 +786,9 @@ export class BoardView {
                 base.x = g.x + DX[m.dir] * S * reach * k;
                 base.y = g.y + DY[m.dir] * S * reach * k;
                 base.lift = u > 0.35 ? Math.sin(((u - 0.35) / 0.65) * Math.PI) * S * 0.25 : 0;
-                base.squash = u > 0.3 && u < 0.45 ? 0.2 : 0;
+                base.squash = u > 0.3 && u < 0.45 ? 0.22 : 0;
                 base.bob = u < 0.35 ? Math.abs(Math.sin(u * TAU)) : 0;
+                base.breathe = false;
                 break;
             }
             case 'hop': {
@@ -548,12 +796,126 @@ export class BoardView {
                 const to = this.boxSpot(tr, board);
                 base.x = from.x + (to.x - from.x) * u;
                 base.y = from.y + (to.y - from.y) * u;
-                base.lift = Math.sin(u * Math.PI) * S * 0.55;
-                base.squash = u < 0.2 ? 0.15 : 0;
-                return { d: base, inBox: u > 0.45 ? tr.box : undefined };
+                base.lift = Math.sin(u * Math.PI) * S * 0.6;
+                base.squash = u < 0.18 ? 0.18 : -0.08 * Math.sin(u * Math.PI);
+                base.air = u > 0.15 && u < 0.8;
+                base.mood = 'happy';
+                return [{ d: base, inBox: u > 0.45 ? tr.box : undefined }];
             }
         }
-        return { d: base };
+        return [{ d: base }];
+    }
+
+    /** The cat on a machine: launcher wind-up, paint shower, inflating, being copied. */
+    private holdDraws(tr: CatTrack, m: Move, u: number, base: CatDraw, next: Move | undefined, t: number): { d: CatDraw }[] {
+        const S = this.S;
+        const g = this.ground(m.fx, m.fy);
+        base.x = g.x;
+        base.y = g.y;
+        const after = next?.attrs ?? tr.attrs;
+        switch (m.inside) {
+            case 'paint': {
+                // Shaken in the spray; the fur changes colour halfway through.
+                base.x += Math.sin(t * 90) * S * 0.025 * Math.sin(u * Math.PI);
+                base.attrs = u < 0.5 ? m.attrs : { ...m.attrs, color: after.color };
+                base.mood = 'surprised';
+                base.squash = 0.06 * Math.sin(u * Math.PI * 4);
+                return [{ d: base }];
+            }
+            case 'chonk': {
+                // Visibly inflates (face always visible), overshoots, jiggles, settles.
+                base.attrs = { ...m.attrs, size: after.size };
+                const grow = m.attrs.size !== after.size;
+                const from = SIZE_SCALE[m.attrs.size] / SIZE_SCALE[after.size];
+                if (grow) {
+                    if (u < 0.8) {
+                        const k = u / 0.8;
+                        base.scale = from + (1.12 - from) * k * k;
+                        base.squash = 0.14 * k; // rounder
+                    } else {
+                        const k = (u - 0.8) / 0.2;
+                        base.scale = 1.12 - 0.12 * k + 0.06 * Math.sin(k * Math.PI * 3) * (1 - k);
+                        base.squash = 0.14 * (1 - k);
+                    }
+                } else {
+                    // Already max chonk: wobbles indignantly.
+                    base.scale = 1 + 0.08 * Math.sin(u * Math.PI);
+                    base.squash = 0.08 * Math.sin(u * Math.PI * 5);
+                }
+                base.mood = u < 0.55 ? 'surprised' : 'offended';
+                return [{ d: base }];
+            }
+            case 'smol': {
+                // Zapped smaller, with a startled jiggle.
+                base.attrs = { ...m.attrs, size: after.size };
+                const from = SIZE_SCALE[m.attrs.size] / SIZE_SCALE[after.size];
+                if (m.attrs.size !== after.size) {
+                    const k = Math.min(1, u / 0.7);
+                    base.scale = from + (0.88 - from) * k * k + (u > 0.7 ? ((u - 0.7) / 0.3) * 0.12 : 0);
+                    base.squash = u > 0.7 ? 0.1 * Math.sin(((u - 0.7) / 0.3) * Math.PI * 3) : -0.08 * k;
+                } else {
+                    base.squash = 0.08 * Math.sin(u * Math.PI * 5);
+                }
+                base.x += Math.sin(t * 100) * S * 0.012 * (u < 0.7 ? 1 : 0);
+                base.mood = u < 0.6 ? 'surprised' : m.attrs.size === after.size ? 'grumpy' : 'confused';
+                return [{ d: base }];
+            }
+            case 'fluff': {
+                // Blow-dried and brushed: shakes, then POOF, fluffy.
+                const poof = u >= 0.55;
+                base.attrs = poof ? { ...m.attrs, fluffy: after.fluffy } : m.attrs;
+                base.x += Math.sin(t * 80) * S * 0.02 * (poof ? 0 : 1);
+                base.scale = poof ? 1 + 0.15 * Math.max(0, 1 - (u - 0.55) / 0.3) : 1;
+                base.squash = poof ? -0.06 * Math.sin(((u - 0.55) / 0.45) * Math.PI * 2) : 0.05 * Math.sin(u * 30);
+                base.mood = poof ? 'happy' : 'surprised';
+                return [{ d: base }];
+            }
+            case 'fan': {
+                // Braces against the wind, ears back, then lifts off.
+                base.facing = next?.dir === 2 ? -1 : next?.dir === 0 ? 1 : base.facing;
+                base.squash = 0.12 * Math.min(1, u * 2);
+                base.rot = (next?.dir === 2 ? -1 : 1) * 0.15 * Math.sin(t * 30) * 0.4;
+                base.lift = u > 0.6 ? ((u - 0.6) / 0.4) * S * 0.2 : 0;
+                base.mood = 'surprised';
+                return [{ d: base }];
+            }
+            case 'teleporter': {
+                // Spins down into the portal.
+                base.scale = Math.max(0.05, 1 - easeOut(u));
+                base.rot = u * u * 6;
+                base.y += S * 0.05 * u;
+                base.mood = 'surprised';
+                return [{ d: base }];
+            }
+            case 'copycat': {
+                base.mood = 'surprised';
+                if (u < 0.45) {
+                    // Scanned: jitters in place.
+                    base.x += Math.sin(t * 120) * S * 0.02;
+                    base.squash = 0.1 * Math.sin(u * Math.PI * 6);
+                    return [{ d: base }];
+                }
+                // Splits into two along the exits, both baffled.
+                const v = easeOut((u - 0.45) / 0.55);
+                const copy = this.curSim?.cats.find((c) => c.parent === tr.id && Math.abs(c.t0 - m.t1) < 1e-6);
+                const dirA = next?.dir ?? m.dir;
+                const spread = (dir: Dir) => ({ x: g.x + DX[dir] * S * SPLIT * v, y: g.y + DY[dir] * S * SPLIT * v });
+                const face = (dir: Dir, f: 1 | -1): 1 | -1 => (dir === 2 ? -1 : dir === 0 ? 1 : f);
+                const out = [{ d: { ...base, ...spread(dirA), mood: 'confused' as Mood, facing: face(dirA, base.facing), squash: 0.15 * (1 - v) } }];
+                if (copy?.moves[0]) {
+                    const dirB = copy.moves[0].dir;
+                    out.push({ d: { ...base, ...spread(dirB), seed: copy.id * 1.37, mood: 'confused', facing: face(dirB, base.facing), squash: 0.15 * (1 - v) } });
+                }
+                return out;
+            }
+            default: {
+                // Paw Launcher wind-up: crouch and tremble, eyes wide.
+                base.x += Math.sin(t * 140) * S * 0.015;
+                base.squash = 0.2 * Math.min(1, u * 2);
+                base.mood = 'surprised';
+                return [{ d: base }];
+            }
+        }
     }
 
     /** Where a delivered cat sits inside its box (several cats share a box side by side). */
@@ -578,8 +940,8 @@ export class BoardView {
         return best;
     }
 
-    /** Walking position with smooth curves where the path turns (slides feel like slides). */
-    private walkPoint(moves: Move[], i: number, t: number): { x: number; y: number } {
+    /** Walking position, with smooth curves where the path turns (slides feel like slides). */
+    private walkPoint(moves: Move[], i: number, t: number): { x: number; y: number; curve: boolean } {
         const m = moves[i];
         const d = m.t1 - m.t0;
         const u = (t - m.t0) / d;
@@ -590,14 +952,14 @@ export class BoardView {
         if (u > 0.5 && walky(next) && next.t0 === m.t1 && next.dir !== m.dir) {
             const dn = next.t1 - next.t0;
             const w = (t - (m.t0 + d / 2)) / (d / 2 + dn / 2);
-            return bez(mid(m), this.ground(m.tx, m.ty), mid(next), w);
+            return { ...bez(mid(m), this.ground(m.tx, m.ty), mid(next), w), curve: true };
         }
         if (u < 0.5 && walky(prev) && prev.t1 === m.t0 && prev.dir !== m.dir) {
             const dp = prev.t1 - prev.t0;
             const w = (t - (prev.t0 + dp / 2)) / (dp / 2 + d / 2);
-            return bez(mid(prev), this.ground(m.fx, m.fy), mid(m), w);
+            return { ...bez(mid(prev), this.ground(m.fx, m.fy), mid(m), w), curve: true };
         }
-        return lerpP(this.ground(m.fx, m.fy), this.ground(m.tx, m.ty), u);
+        return { ...lerpP(this.ground(m.fx, m.fy), this.ground(m.tx, m.ty), u), curve: false };
     }
 }
 
@@ -612,4 +974,13 @@ function bez(a: { x: number; y: number }, c: { x: number; y: number }, b: { x: n
 
 function easeInOut(u: number): number {
     return u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2;
+}
+
+function easeOutBack(u: number): number {
+    const c = 1.9;
+    return 1 + (c + 1) * Math.pow(u - 1, 3) + c * Math.pow(u - 1, 2);
+}
+
+function easeOut(u: number): number {
+    return 1 - (1 - u) * (1 - u);
 }

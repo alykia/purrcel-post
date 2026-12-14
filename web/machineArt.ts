@@ -34,36 +34,31 @@ function shade(hex: string, f: number): string {
 
 // ---------------------------------------------------------------- floor & terrain
 
-export function drawFloorTile(ctx: CanvasRenderingContext2D, x: number, y: number, S: number, odd: boolean): void {
-    ctx.fillStyle = odd ? '#f3e2cb' : '#f8ead6';
-    ctx.fillRect(x, y, S + 0.5, S + 0.5);
-}
-
-export function drawPad(ctx: CanvasRenderingContext2D, x: number, y: number, S: number, glow = 0): void {
-    const i = S * 0.07;
-    ctx.fillStyle = glow > 0 ? `rgba(255,236,170,${0.6 + 0.4 * glow})` : '#fff7ea';
-    rr(ctx, x + i, y + i, S - 2 * i, S - 2 * i, S * 0.18);
-    ctx.fill();
-    ctx.setLineDash([S * 0.09, S * 0.07]);
-    ctx.lineWidth = Math.max(1.2, S * 0.03);
-    ctx.strokeStyle = glow > 0 ? '#f0a43a' : '#e5b98c';
-    ctx.stroke();
-    ctx.setLineDash([]);
-    // faint paw print
-    ctx.fillStyle = 'rgba(229,185,140,0.35)';
-    const cx = x + S / 2;
-    const cy = y + S / 2;
-    ctx.beginPath();
-    ctx.ellipse(cx, cy + S * 0.06, S * 0.09, S * 0.075, 0, 0, TAU);
-    ctx.fill();
-    for (const [dx, dy] of [
-        [-0.11, -0.06],
-        [-0.04, -0.12],
-        [0.04, -0.12],
-        [0.11, -0.06],
-    ]) {
+/**
+ * The workshop floor as one smooth surface (no visible grid): warm boards with a soft light
+ * pool and a few worn spots, so the board reads as an open playground.
+ */
+export function drawFloor(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, S: number): void {
+    ctx.fillStyle = '#f6e6cf';
+    ctx.fillRect(x, y, w, h);
+    const g = ctx.createRadialGradient(x + w * 0.45, y + h * 0.4, S * 0.5, x + w / 2, y + h / 2, Math.max(w, h) * 0.75);
+    g.addColorStop(0, 'rgba(255,250,240,0.7)');
+    g.addColorStop(1, 'rgba(225,190,150,0.25)');
+    ctx.fillStyle = g;
+    ctx.fillRect(x, y, w, h);
+    // worn spots and specks, fixed positions (deterministic), not aligned to anything
+    let seed = 7;
+    const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    ctx.fillStyle = 'rgba(214,170,120,0.13)';
+    for (let i = 0; i < Math.round((w * h) / (S * S * 3)); i++) {
         ctx.beginPath();
-        ctx.arc(cx + dx * S, cy + dy * S, S * 0.035, 0, TAU);
+        ctx.ellipse(x + rnd() * w, y + rnd() * h, S * (0.25 + rnd() * 0.5), S * (0.12 + rnd() * 0.25), rnd() * 3, 0, TAU);
+        ctx.fill();
+    }
+    ctx.fillStyle = 'rgba(190,140,95,0.25)';
+    for (let i = 0; i < Math.round((w * h) / (S * S) * 2); i++) {
+        ctx.beginPath();
+        ctx.arc(x + rnd() * w, y + rnd() * h, Math.max(0.8, S * 0.012), 0, TAU);
         ctx.fill();
     }
 }
@@ -322,8 +317,10 @@ export interface MachineLook {
     /** Seconds, idle animation. */
     t: number;
     /** Current activity: which action and how far through it (0..1). */
-    busy?: { kind: 'slide' | 'windup' | 'bop' | 'paint' | 'chonk' | 'chonkmax' | 'copy'; u: number } | null;
+    busy?: { kind: 'slide' | 'windup' | 'bop' | 'paint' | 'chonk' | 'chonkmax' | 'copy' | 'smol' | 'smolmin' | 'fluff' | 'fan' | 'warp'; u: number } | null;
     ghost?: boolean;
+    /** Teleporter pair (colour + number). */
+    pair?: number;
 }
 
 export function drawMachine(ctx: CanvasRenderingContext2D, cx: number, cy: number, S: number, m: MachineLook): void {
@@ -349,10 +346,25 @@ export function drawMachine(ctx: CanvasRenderingContext2D, cx: number, cy: numbe
         case 'copycat':
             drawCopycat(ctx, cx, cy, S, m);
             break;
+        case 'smol':
+            drawSmol(ctx, cx, cy, S, m);
+            break;
+        case 'fan':
+            drawFan(ctx, cx, cy, S, m);
+            break;
+        case 'teleporter':
+            drawTeleporter(ctx, cx, cy, S, m);
+            break;
+        case 'fluff':
+            drawFluff(ctx, cx, cy, S, m);
+            break;
     }
     if (m.fixed) bolts(ctx, cx, cy, S);
     ctx.restore();
 }
+
+/** Portal colours per teleporter pair. */
+export const PORTAL_COLORS = ['#a66bff', '#20b8a8', '#ff8a3d'];
 
 function basePlate(ctx: CanvasRenderingContext2D, cx: number, cy: number, S: number, accent: string, fixed?: boolean): void {
     const i = S * 0.06;
@@ -506,145 +518,175 @@ function drawLauncher(ctx: CanvasRenderingContext2D, cx: number, cy: number, S: 
     ctx.restore();
 }
 
-/** Shared booth body for paint / chonk / copycat. Returns the roof line y. */
-function booth(ctx: CanvasRenderingContext2D, cx: number, cy: number, S: number, body: string, roof: string, squashX = 1, squashY = 1): number {
-    const w = S * 0.66 * squashX;
-    const frontTop = cy - S * 0.06 * squashY;
-    const bottom = cy + S * 0.36;
-    const roofTop = frontTop - S * 0.26 * squashY;
-    ctx.lineWidth = Math.max(1.2, S * 0.03);
-    ctx.strokeStyle = OUTLINE;
-    ctx.fillStyle = body;
-    rr(ctx, cx - w / 2, frontTop, w, bottom - frontTop, S * 0.08);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = roof;
-    rr(ctx, cx - w / 2, roofTop, w, frontTop - roofTop + S * 0.04, S * 0.1);
-    ctx.fill();
-    ctx.stroke();
-    // doorway the cat walks through
-    ctx.fillStyle = '#4a3530';
-    ctx.beginPath();
-    const dw = S * 0.22 * squashX;
-    ctx.moveTo(cx - dw / 2, bottom - lwOf(S));
-    ctx.lineTo(cx - dw / 2, bottom - S * 0.16);
-    ctx.arc(cx, bottom - S * 0.16, dw / 2, Math.PI, 0);
-    ctx.lineTo(cx + dw / 2, bottom - lwOf(S));
-    ctx.closePath();
-    ctx.fill();
-    return roofTop;
-}
-
 function lwOf(S: number): number {
     return Math.max(1.2, S * 0.03);
 }
 
-function busyShake(m: MachineLook, S: number): number {
-    if (!m.busy) return 0;
-    const k = m.busy.kind;
-    if (k !== 'paint' && k !== 'chonk' && k !== 'chonkmax' && k !== 'copy') return 0;
-    return Math.sin(m.t * 60) * S * 0.02 * Math.sin(m.busy.u * Math.PI);
+function busyU(m: MachineLook, ...kinds: string[]): number {
+    return m.busy && kinds.includes(m.busy.kind) ? m.busy.u : -1;
 }
 
-function drawPaint(ctx: CanvasRenderingContext2D, cx: number, cy: number, S: number, m: MachineLook): void {
-    const color = m.color ?? 'orange';
-    const paint = PAINT_SWATCH[color];
-    const dx = busyShake(m, S);
-    const x = cx + dx;
-    const roofTop = booth(ctx, x, cy, S, '#fff4e2', paint);
-    // big paint splat on the front so the colour reads at a glance
-    ctx.fillStyle = paint;
+/** A thin metal post standing on the plate (open frame part). */
+function post(ctx: CanvasRenderingContext2D, x: number, y0: number, y1: number, S: number, color = '#b9b2c4'): void {
     ctx.strokeStyle = OUTLINE;
-    ctx.lineWidth = lwOf(S);
+    ctx.lineWidth = S * 0.075 + lwOf(S) * 2;
     ctx.beginPath();
-    ctx.arc(x + S * 0.2, cy + S * 0.2, S * 0.075, 0, TAU);
-    ctx.arc(x - S * 0.21, cy + S * 0.22, S * 0.06, 0, TAU);
-    ctx.fill();
+    ctx.moveTo(x, y0);
+    ctx.lineTo(x, y1);
     ctx.stroke();
-    // colour band
+    ctx.strokeStyle = color;
+    ctx.lineWidth = S * 0.075;
+    ctx.stroke();
+}
+
+/**
+ * Paint Booth (open gantry): a big splat of the paint colour on the plate, two posts with spray
+ * nozzles and a bucket on the cross beam. The cat stands IN the frame, fully visible, and the
+ * nozzles spray it while the bucket tips.
+ */
+function drawPaint(ctx: CanvasRenderingContext2D, cx: number, cy: number, S: number, m: MachineLook): void {
+    const paint = PAINT_SWATCH[m.color ?? 'orange'];
+    const u = busyU(m, 'paint');
+    const lw = lwOf(S);
+    // splat on the plate
     ctx.fillStyle = paint;
     ctx.strokeStyle = OUTLINE;
-    ctx.lineWidth = lwOf(S);
-    rr(ctx, x - S * 0.33, cy - S * 0.03, S * 0.66, S * 0.1, S * 0.03);
+    ctx.lineWidth = lw;
+    ctx.beginPath();
+    for (let i = 0; i <= 12; i++) {
+        const a = (i / 12) * TAU;
+        const r = S * (0.3 + (i % 2 ? 0.05 : -0.02) + 0.02 * Math.sin(i * 2.3));
+        const px = cx + Math.cos(a) * r;
+        const py = cy + S * 0.12 + Math.sin(a) * r * 0.55;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
     ctx.fill();
     ctx.stroke();
-    // bucket on the roof, tipping while busy
-    const tip = m.busy?.kind === 'paint' ? Math.sin(m.busy.u * Math.PI) * 0.6 : Math.sin(m.t * 2) * 0.04;
+    // frame
+    const top = cy - S * 0.5;
+    post(ctx, cx - S * 0.38, cy + S * 0.3, top, S);
+    post(ctx, cx + S * 0.38, cy + S * 0.3, top, S);
+    ctx.fillStyle = '#ffe0a8';
+    ctx.strokeStyle = OUTLINE;
+    rr(ctx, cx - S * 0.45, top - S * 0.08, S * 0.9, S * 0.12, S * 0.05);
+    ctx.fill();
+    ctx.stroke();
+    // nozzles + spray
+    for (const s of [-1, 1]) {
+        const nx = cx + s * S * 0.38;
+        const ny = cy - S * 0.12;
+        ctx.fillStyle = paint;
+        ctx.beginPath();
+        ctx.moveTo(nx, ny - S * 0.05);
+        ctx.lineTo(nx - s * S * 0.1, ny - S * 0.02);
+        ctx.lineTo(nx - s * S * 0.1, ny + S * 0.02);
+        ctx.lineTo(nx, ny + S * 0.05);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        if (u >= 0 && u < 0.85) {
+            ctx.strokeStyle = paint;
+            ctx.lineWidth = Math.max(1.5, S * 0.03);
+            for (let i = -1; i <= 1; i++) {
+                const len = S * (0.12 + 0.06 * Math.sin(m.t * 40 + i));
+                ctx.beginPath();
+                ctx.moveTo(nx - s * S * 0.12, ny + i * S * 0.02);
+                ctx.lineTo(nx - s * (S * 0.12 + len), ny + i * S * 0.07);
+                ctx.stroke();
+            }
+            ctx.strokeStyle = OUTLINE;
+            ctx.lineWidth = lw;
+        }
+    }
+    // bucket on the beam, tipping while busy
+    const tip = u >= 0 ? Math.sin(u * Math.PI) * 0.7 : Math.sin(m.t * 2) * 0.04;
     ctx.save();
-    ctx.translate(x + S * 0.02, roofTop + S * 0.06);
+    ctx.translate(cx + S * 0.1, top - S * 0.08);
     ctx.rotate(tip);
     ctx.fillStyle = '#c9d2dc';
     ctx.beginPath();
-    ctx.moveTo(-S * 0.15, -S * 0.22);
-    ctx.lineTo(S * 0.15, -S * 0.22);
-    ctx.lineTo(S * 0.11, 0);
-    ctx.lineTo(-S * 0.11, 0);
+    ctx.moveTo(-S * 0.12, -S * 0.18);
+    ctx.lineTo(S * 0.12, -S * 0.18);
+    ctx.lineTo(S * 0.09, 0);
+    ctx.lineTo(-S * 0.09, 0);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = paint;
     ctx.beginPath();
-    ctx.ellipse(0, -S * 0.22, S * 0.15, S * 0.05, 0, 0, TAU);
+    ctx.ellipse(0, -S * 0.18, S * 0.12, S * 0.04, 0, 0, TAU);
     ctx.fill();
-    ctx.stroke();
-    // drip
-    ctx.beginPath();
-    ctx.moveTo(S * 0.06, -S * 0.2);
-    ctx.quadraticCurveTo(S * 0.1, -S * 0.08, S * 0.07, -S * 0.06);
-    ctx.quadraticCurveTo(S * 0.03, -S * 0.08, S * 0.06, -S * 0.2);
-    ctx.fill();
-    // handle
-    ctx.beginPath();
-    ctx.arc(0, -S * 0.2, S * 0.17, Math.PI * 1.1, Math.PI * 1.9);
     ctx.stroke();
     ctx.restore();
 }
 
+/**
+ * Chonk Machine (open inflation station): a hand pump with a hose to the middle of the plate and
+ * a pressure gauge. The cat stands on the plate and visibly puffs up while the pump plunges.
+ */
 function drawChonk(ctx: CanvasRenderingContext2D, cx: number, cy: number, S: number, m: MachineLook): void {
-    let puff = Math.sin(m.t * 2.2) * 0.015;
-    if (m.busy && (m.busy.kind === 'chonk' || m.busy.kind === 'chonkmax')) {
-        const u = m.busy.u;
-        puff = u < 0.8 ? (u / 0.8) * (m.busy.kind === 'chonk' ? 0.22 : 0.1) : (m.busy.kind === 'chonk' ? 0.22 : 0.1) * (1 - (u - 0.8) / 0.2);
-    }
-    const x = cx + busyShake(m, S);
-    const roofTop = booth(ctx, x, cy, S, '#d7caff', '#b9a6ff', 1 + puff, 1 + puff * 0.7);
+    const u = busyU(m, 'chonk', 'chonkmax');
+    const lw = lwOf(S);
+    // "+1" target ring on the plate
+    ctx.strokeStyle = 'rgba(255,255,255,0.75)';
+    ctx.lineWidth = Math.max(2, S * 0.04);
+    ctx.setLineDash([S * 0.07, S * 0.05]);
+    ctx.beginPath();
+    ctx.ellipse(cx + S * 0.05, cy + S * 0.16, S * 0.27, S * 0.13, 0, 0, TAU);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    // hose from pump to the middle
     ctx.strokeStyle = OUTLINE;
-    ctx.lineWidth = lwOf(S);
-    // "+1 size" sign
-    ctx.fillStyle = '#ff7fb0';
-    ctx.beginPath();
-    ctx.arc(x - S * 0.21 * (1 + puff), cy + S * 0.06, S * 0.08, 0, TAU);
-    ctx.fill();
+    ctx.lineWidth = S * 0.06 + lw * 2;
+    const hose = () => {
+        ctx.beginPath();
+        ctx.moveTo(cx - S * 0.34, cy + S * 0.18);
+        ctx.quadraticCurveTo(cx - S * 0.2, cy + S * 0.36, cx + S * 0.02, cy + S * 0.2);
+    };
+    hose();
     ctx.stroke();
-    ctx.strokeStyle = '#fff';
-    ctx.lineWidth = Math.max(1.5, S * 0.035);
-    ctx.beginPath();
-    ctx.moveTo(x - S * 0.21 * (1 + puff) - S * 0.045, cy + S * 0.06);
-    ctx.lineTo(x - S * 0.21 * (1 + puff) + S * 0.045, cy + S * 0.06);
-    ctx.moveTo(x - S * 0.21 * (1 + puff), cy + S * 0.06 - S * 0.045);
-    ctx.lineTo(x - S * 0.21 * (1 + puff), cy + S * 0.06 + S * 0.045);
+    ctx.strokeStyle = '#ff8fc0';
+    ctx.lineWidth = S * 0.06;
+    hose();
     ctx.stroke();
-    // balloon on the roof
-    const br = S * (0.13 + puff * 0.6);
+    // pump cylinder + plunging handle
+    const plunge = u >= 0 ? Math.abs(Math.sin(u * Math.PI * 3)) * S * 0.16 : 0;
+    ctx.lineWidth = lw;
     ctx.strokeStyle = OUTLINE;
-    ctx.lineWidth = lwOf(S) * 0.8;
-    ctx.beginPath();
-    ctx.moveTo(x + S * 0.12, roofTop + S * 0.04);
-    ctx.lineTo(x + S * 0.12, roofTop - S * 0.08);
-    ctx.stroke();
-    ctx.fillStyle = '#ff8fc0';
-    ctx.lineWidth = lwOf(S);
-    ctx.beginPath();
-    ctx.ellipse(x + S * 0.12, roofTop - S * 0.08 - br, br * 0.92, br, 0, 0, TAU);
+    post(ctx, cx - S * 0.36, cy - S * 0.45 + plunge, cy - S * 0.1, S * 0.6, '#9c95a8');
+    ctx.fillStyle = '#b9a6ff';
+    rr(ctx, cx - S * 0.46, cy - S * 0.3, S * 0.2, S * 0.52, S * 0.07);
     ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = 'rgba(255,255,255,0.6)';
-    ctx.beginPath();
-    ctx.ellipse(x + S * 0.08, roofTop - S * 0.11 - br * 1.3, br * 0.22, br * 0.32, -0.4, 0, TAU);
+    ctx.fillStyle = '#7d6bd6';
+    rr(ctx, cx - S * 0.5, cy - S * 0.5 + plunge, S * 0.28, S * 0.08, S * 0.04);
     ctx.fill();
+    ctx.stroke();
+    // gauge on a short post (right)
+    post(ctx, cx + S * 0.38, cy + S * 0.25, cy - S * 0.25, S * 0.7);
+    ctx.fillStyle = '#fff';
+    ctx.beginPath();
+    ctx.arc(cx + S * 0.38, cy - S * 0.32, S * 0.11, 0, TAU);
+    ctx.fill();
+    ctx.stroke();
+    const needle = -Math.PI * 0.85 + (u >= 0 ? Math.min(1, u * 1.2) : 0.05 + 0.03 * Math.sin(m.t * 3)) * Math.PI * 0.7 * (m.busy?.kind === 'chonkmax' ? 1.25 : 1);
+    ctx.strokeStyle = '#e0405a';
+    ctx.lineWidth = Math.max(1.5, S * 0.03);
+    ctx.beginPath();
+    ctx.moveTo(cx + S * 0.38, cy - S * 0.32);
+    ctx.lineTo(cx + S * 0.38 + Math.cos(needle) * S * 0.08, cy - S * 0.32 + Math.sin(needle) * S * 0.08);
+    ctx.stroke();
 }
 
+/**
+ * Copycat (open duplicator): arrows for the two exits, two posts and a scanner bar whose green
+ * light sweeps over the cat. The cat visibly splits into two right on the plate.
+ */
 function drawCopycat(ctx: CanvasRenderingContext2D, cx: number, cy: number, S: number, m: MachineLook): void {
+    const u = busyU(m, 'copy');
+    const lw = lwOf(S);
     // exit arrows on the plate (both ways along the axis)
     ctx.save();
     ctx.translate(cx, cy);
@@ -661,33 +703,276 @@ function drawCopycat(ctx: CanvasRenderingContext2D, cx: number, cy: number, S: n
         ctx.fill();
         ctx.stroke();
     }
-    ctx.restore();
-    const busy = m.busy?.kind === 'copy' ? m.busy.u : 0;
-    const x = cx + busyShake(m, S);
-    const roofTop = booth(ctx, x, cy, S * 0.92, '#cfe6ff', '#9ccaff');
-    // scanner light
-    const on = busy > 0 ? 0.5 + 0.5 * Math.sin(m.t * 30) : 0.25 + 0.15 * Math.sin(m.t * 3);
-    ctx.fillStyle = `rgba(120,255,170,${on})`;
-    rr(ctx, x - S * 0.24, roofTop + S * 0.08, S * 0.48, S * 0.06, S * 0.03);
-    ctx.fill();
-    // two little cat-ear bumps on the lid (it makes two cats, after all)
-    ctx.fillStyle = '#9ccaff';
-    ctx.strokeStyle = OUTLINE;
-    ctx.lineWidth = lwOf(S);
+    // two ghostly cat outlines: "one becomes two"
+    ctx.strokeStyle = 'rgba(61,120,184,0.35)';
+    ctx.setLineDash([S * 0.04, S * 0.04]);
     for (const s of [-1, 1]) {
         ctx.beginPath();
-        ctx.moveTo(x + s * S * 0.08, roofTop + S * 0.02);
-        ctx.lineTo(x + s * S * 0.17, roofTop - S * 0.12 - busy * S * 0.05);
-        ctx.lineTo(x + s * S * 0.25, roofTop + S * 0.02);
-        ctx.fill();
+        ctx.arc(s * S * 0.16, 0, S * 0.1, 0, TAU);
         ctx.stroke();
     }
-    // "x2" label
+    ctx.setLineDash([]);
+    ctx.restore();
+    // scanner frame
+    const top = cy - S * 0.52;
+    post(ctx, cx - S * 0.4, cy + S * 0.28, top, S, '#cfe6ff');
+    post(ctx, cx + S * 0.4, cy + S * 0.28, top, S, '#cfe6ff');
+    ctx.fillStyle = '#9ccaff';
+    ctx.strokeStyle = OUTLINE;
+    ctx.lineWidth = lw;
+    rr(ctx, cx - S * 0.47, top - S * 0.08, S * 0.94, S * 0.13, S * 0.05);
+    ctx.fill();
+    ctx.stroke();
+    const on = u >= 0 ? 0.6 + 0.4 * Math.sin(m.t * 30) : 0.3 + 0.15 * Math.sin(m.t * 3);
+    ctx.fillStyle = `rgba(120,255,170,${on})`;
+    rr(ctx, cx - S * 0.36, top - S * 0.045, S * 0.72, S * 0.05, S * 0.025);
+    ctx.fill();
+    // sweeping scan light (drawn on the floor area, translucent, never hides the cat much)
+    if (u >= 0 && u < 0.55) {
+        const sy = top + (cy + S * 0.3 - top) * Math.abs(Math.sin(u * Math.PI * 2));
+        ctx.fillStyle = 'rgba(120,255,170,0.28)';
+        rr(ctx, cx - S * 0.38, sy - S * 0.03, S * 0.76, S * 0.06, S * 0.03);
+        ctx.fill();
+    }
     ctx.fillStyle = '#3d78b8';
-    ctx.font = `900 ${S * 0.15}px ui-rounded, "Arial Rounded MT Bold", "Trebuchet MS", sans-serif`;
+    ctx.font = `900 ${S * 0.13}px ui-rounded, "Arial Rounded MT Bold", "Trebuchet MS", sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('×2', x + S * 0.19, cy + S * 0.1);
+    ctx.fillText('×2', cx, top - S * 0.02 - S * 0.12);
+}
+
+/**
+ * Smol Machine (open shrink-ray): a little ray gun on a post aims at the plate; while busy it
+ * zaps green rings. A "-1" sizing ring on the plate.
+ */
+function drawSmol(ctx: CanvasRenderingContext2D, cx: number, cy: number, S: number, m: MachineLook): void {
+    const u = busyU(m, 'smol', 'smolmin');
+    const lw = lwOf(S);
+    ctx.strokeStyle = 'rgba(255,255,255,0.75)';
+    ctx.lineWidth = Math.max(2, S * 0.035);
+    ctx.setLineDash([S * 0.05, S * 0.05]);
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + S * 0.16, S * 0.18, S * 0.09, 0, 0, TAU);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    // post + ray gun (top right), aimed down-left at the cat
+    post(ctx, cx + S * 0.38, cy + S * 0.28, cy - S * 0.3, S * 0.7);
+    ctx.save();
+    ctx.translate(cx + S * 0.34, cy - S * 0.36);
+    ctx.rotate(Math.PI * 0.78 + (u >= 0 ? Math.sin(u * 40) * 0.06 : 0));
+    ctx.fillStyle = '#5fc77a';
+    ctx.strokeStyle = OUTLINE;
+    ctx.lineWidth = lw;
+    rr(ctx, -S * 0.1, -S * 0.07, S * 0.26, S * 0.14, S * 0.06);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#d7ffe0';
+    ctx.beginPath();
+    ctx.arc(S * 0.18, 0, S * 0.055, 0, TAU);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+    if (u >= 0 && u < 0.85) {
+        ctx.strokeStyle = 'rgba(90,220,120,0.8)';
+        ctx.lineWidth = Math.max(1.5, S * 0.03);
+        for (let i = 0; i < 3; i++) {
+            const k = (u * 4 + i / 3) % 1;
+            ctx.beginPath();
+            ctx.ellipse(cx + S * (0.2 - k * 0.2), cy - S * (0.25 - k * 0.3), S * 0.06 * (1 + k), S * 0.04 * (1 + k), 0, 0, TAU);
+            ctx.stroke();
+        }
+    }
+    ctx.fillStyle = '#2f8f4a';
+    ctx.font = `900 ${S * 0.15}px ui-rounded, "Arial Rounded MT Bold", sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('−1', cx - S * 0.3, cy - S * 0.3);
+}
+
+/**
+ * Fan: a round desk fan on the plate's back edge, blowing where the arrow points. Blades spin
+ * (fast while busy), with wind streaks in front.
+ */
+function drawFan(ctx: CanvasRenderingContext2D, cx: number, cy: number, S: number, m: MachineLook): void {
+    const u = busyU(m, 'fan');
+    const lw = lwOf(S);
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate((m.dir * Math.PI) / 2);
+    // wind streaks along the arrow
+    const flow = (m.t * (u >= 0 ? 3 : 0.8)) % 1;
+    ctx.strokeStyle = u >= 0 ? 'rgba(255,255,255,0.95)' : 'rgba(255,255,255,0.7)';
+    ctx.lineWidth = Math.max(1.5, S * 0.03);
+    for (const [oy, ph] of [
+        [-0.16, 0],
+        [0, 0.33],
+        [0.16, 0.66],
+    ]) {
+        const k = (flow + ph) % 1;
+        const x0 = -S * 0.05 + k * S * 0.35;
+        ctx.beginPath();
+        ctx.moveTo(x0, oy * S);
+        ctx.quadraticCurveTo(x0 + S * 0.06, oy * S - S * 0.04, x0 + S * 0.12, oy * S);
+        ctx.stroke();
+    }
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.moveTo(S * 0.45, 0);
+    ctx.lineTo(S * 0.33, -S * 0.1);
+    ctx.lineTo(S * 0.33, S * 0.1);
+    ctx.closePath();
+    ctx.fill();
+    // fan head at the back (seen side-on): cage + blades
+    ctx.translate(-S * 0.26, 0);
+    ctx.fillStyle = '#e9f6ff';
+    ctx.strokeStyle = OUTLINE;
+    ctx.lineWidth = lw;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, S * 0.09, S * 0.26, 0, 0, TAU);
+    ctx.fill();
+    ctx.stroke();
+    const spin = m.t * (u >= 0 ? 40 : 6);
+    ctx.fillStyle = '#5aa9e6';
+    for (let i = 0; i < 3; i++) {
+        const a = spin + (i * TAU) / 3;
+        ctx.beginPath();
+        ctx.ellipse(0, Math.sin(a) * S * 0.12, S * 0.05, S * 0.09 * Math.abs(Math.cos(a)) + S * 0.02, 0, 0, TAU);
+        ctx.fill();
+    }
+    ctx.fillStyle = '#3d78b8';
+    ctx.beginPath();
+    ctx.arc(0, 0, S * 0.035, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+}
+
+/**
+ * Teleporter: a swirling portal ring on the plate in its pair's colour, with the pair number.
+ * Flashes when a cat goes in or out.
+ */
+function drawTeleporter(ctx: CanvasRenderingContext2D, cx: number, cy: number, S: number, m: MachineLook): void {
+    const u = busyU(m, 'warp');
+    const col = PORTAL_COLORS[(m.pair ?? 0) % PORTAL_COLORS.length];
+    const lw = lwOf(S);
+    const pulse = u >= 0 ? Math.sin(u * Math.PI) : 0;
+    const rx = S * (0.34 + pulse * 0.05);
+    const ry = S * (0.26 + pulse * 0.04);
+    ctx.fillStyle = '#2a1f3d';
+    ctx.strokeStyle = col;
+    ctx.lineWidth = S * 0.07;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + S * 0.04, rx, ry, 0, 0, TAU);
+    ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = OUTLINE;
+    ctx.lineWidth = lw;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + S * 0.04, rx + S * 0.04, ry + S * 0.04, 0, 0, TAU);
+    ctx.stroke();
+    // swirl
+    ctx.save();
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + S * 0.04, rx * 0.92, ry * 0.92, 0, 0, TAU);
+    ctx.clip();
+    ctx.strokeStyle = col;
+    ctx.globalAlpha = 0.85;
+    ctx.lineWidth = Math.max(1.5, S * 0.03);
+    const spin = m.t * (u >= 0 ? 9 : 2);
+    for (let i = 0; i < 3; i++) {
+        ctx.beginPath();
+        for (let k = 0; k <= 20; k++) {
+            const a = spin + (i * TAU) / 3 + k * 0.22;
+            const r = (k / 20) * 0.9;
+            const x = cx + Math.cos(a) * rx * r;
+            const y = cy + S * 0.04 + Math.sin(a) * ry * r;
+            if (k === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+    }
+    if (pulse > 0) {
+        ctx.fillStyle = `rgba(255,255,255,${pulse * 0.6})`;
+        ctx.fillRect(cx - rx, cy - ry, rx * 2, ry * 2 + S * 0.1);
+    }
+    ctx.restore();
+    // pair badge
+    ctx.fillStyle = col;
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = Math.max(1.5, S * 0.03);
+    ctx.beginPath();
+    ctx.arc(cx + S * 0.33, cy - S * 0.3, S * 0.11, 0, TAU);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#fff';
+    ctx.font = `900 ${S * 0.14}px ui-rounded, "Arial Rounded MT Bold", sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(String((m.pair ?? 0) + 1), cx + S * 0.33, cy - S * 0.29);
+}
+
+/**
+ * Fluffifier (open grooming station): a hair dryer on a post blowing down at the plate and a big
+ * brush on the other side; pink fluff puffs while busy.
+ */
+function drawFluff(ctx: CanvasRenderingContext2D, cx: number, cy: number, S: number, m: MachineLook): void {
+    const u = busyU(m, 'fluff');
+    const lw = lwOf(S);
+    // fluffy rug on the plate
+    ctx.fillStyle = '#fff0f7';
+    ctx.strokeStyle = 'rgba(214,120,170,0.6)';
+    ctx.lineWidth = Math.max(1, S * 0.02);
+    ctx.beginPath();
+    for (let i = 0; i <= 16; i++) {
+        const a = (i / 16) * TAU;
+        const r = S * (0.26 + (i % 2 ? 0.035 : 0));
+        const x = cx + Math.cos(a) * r;
+        const y = cy + S * 0.13 + Math.sin(a) * r * 0.5;
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    // hair dryer on a post (left)
+    post(ctx, cx - S * 0.38, cy + S * 0.28, cy - S * 0.3, S * 0.7);
+    ctx.save();
+    ctx.translate(cx - S * 0.32, cy - S * 0.36);
+    ctx.rotate(0.5 + (u >= 0 ? Math.sin(m.t * 30) * 0.08 : 0));
+    ctx.fillStyle = '#ff8fc0';
+    ctx.strokeStyle = OUTLINE;
+    ctx.lineWidth = lw;
+    rr(ctx, -S * 0.08, -S * 0.08, S * 0.24, S * 0.16, S * 0.07);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#ffd6ea';
+    rr(ctx, S * 0.14, -S * 0.06, S * 0.07, S * 0.12, S * 0.02);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+    // brush (right)
+    ctx.save();
+    ctx.translate(cx + S * 0.36, cy - S * 0.12);
+    ctx.rotate(-0.35 + (u >= 0 ? Math.sin(m.t * 24) * 0.3 : 0));
+    ctx.fillStyle = '#c98a5a';
+    ctx.strokeStyle = OUTLINE;
+    ctx.lineWidth = lw;
+    rr(ctx, -S * 0.04, -S * 0.26, S * 0.08, S * 0.2, S * 0.03);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#ffe2b0';
+    rr(ctx, -S * 0.08, -S * 0.08, S * 0.16, S * 0.2, S * 0.05);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+    if (u >= 0 && u < 0.8) {
+        ctx.fillStyle = 'rgba(255,190,225,0.85)';
+        for (let i = 0; i < 4; i++) {
+            const k = (u * 3 + i / 4) % 1;
+            ctx.beginPath();
+            ctx.arc(cx - S * 0.18 + k * S * 0.2, cy - S * 0.22 + k * S * 0.25, S * (0.03 + 0.02 * k), 0, TAU);
+            ctx.fill();
+        }
+    }
 }
 
 // ---------------------------------------------------------------- previews / markers

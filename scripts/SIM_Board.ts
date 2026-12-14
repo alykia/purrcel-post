@@ -1,13 +1,15 @@
 /**
  * SIM_Board
  * ---------
- * Turns a LevelDef's text layout into a queryable board (tiles, boxes, doors).
+ * Turns a LevelDef's text layout into a queryable board (tiles, boxes, doors), and says where
+ * machines may go. Placement is free: any open floor tile, except the doorway tile right in
+ * front of a door (the cats' starting point), boxes, crates and puddles.
  */
 import { LevelDef, BoxDef, DoorDef } from './DATA_Levels';
 import { Placement } from './DATA_Components';
 import { Dir, DX, DY, inwardDir } from './SIM_Types';
 
-export type Tile = 'floor' | 'pad' | 'crate' | 'puddle' | 'box';
+export type Tile = 'floor' | 'crate' | 'puddle' | 'box';
 
 export interface BoardBox extends BoxDef {
     x: number;
@@ -43,9 +45,6 @@ export class Board {
             for (let x = 0; x < this.w; x++) {
                 const ch = rows[y][x] ?? '.';
                 switch (ch) {
-                    case '+':
-                        row.push('pad');
-                        break;
                     case '#':
                         row.push('crate');
                         break;
@@ -53,6 +52,7 @@ export class Board {
                         row.push('puddle');
                         break;
                     case '.':
+                    case '+': // old "build pad" marker: placement is free now, so it is plain floor
                         row.push('floor');
                         break;
                     default: {
@@ -87,9 +87,25 @@ export class Board {
         return this.boxes.find((b) => b.x === x && b.y === y);
     }
 
-    /** Can the player put a machine here (ignoring what is already placed)? */
+    /** Tile right in front of a door, where cats step in: always kept clear. */
+    isDoorway(x: number, y: number): boolean {
+        return this.doors.some((d) => d.x === x && d.y === y);
+    }
+
+    /** Can a machine stand here (ignoring other machines)? Open floor, not a doorway. */
     buildable(x: number, y: number): boolean {
-        return this.tile(x, y) === 'pad';
+        return this.tile(x, y) === 'floor' && !this.isDoorway(x, y);
+    }
+
+    /** Why a tile cannot take a machine (null = it can), for player feedback. */
+    blockedReason(x: number, y: number): string | null {
+        const t = this.tile(x, y);
+        if (t === null) return 'off the board';
+        if (t === 'crate') return 'crate in the way';
+        if (t === 'puddle') return 'too wet';
+        if (t === 'box') return 'that is a box';
+        if (this.isDoorway(x, y)) return 'keep the door clear';
+        return null;
     }
 
     /** Validates fixed machines and the reference solution (used by tools/levels.ts). */
@@ -101,7 +117,7 @@ export class Board {
             if (seen.has(k)) errs.push(`two machines on ${k}`);
             seen.add(k);
             const t = this.tile(p.x, p.y);
-            if (p.fixed ? t !== 'floor' && t !== 'pad' : t !== 'pad') errs.push(`${p.type} on ${t} at ${k}`);
+            if (t !== 'floor' || (!p.fixed && this.isDoorway(p.x, p.y))) errs.push(`${p.type} on ${t} at ${k}`);
         }
         return errs;
     }

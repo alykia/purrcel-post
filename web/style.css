@@ -274,8 +274,8 @@ button {
 }
 
 .tbBtn {
-    width: 44px;
-    height: 44px;
+    width: 48px;
+    height: 48px;
     border-radius: 12px;
     display: grid;
     place-items: center;
@@ -373,7 +373,8 @@ button {
     pointer-events: none;
     display: none;
     filter: drop-shadow(0 10px 8px rgba(107, 61, 31, 0.3));
-    transform: scale(1.08);
+    opacity: 0.7;
+    will-change: transform;
 }
 
 /* ------------------------------------------------------------ bottom: tray + controls */
@@ -477,7 +478,9 @@ body.running #tray {
 #controls {
     display: flex;
     gap: 8px;
-    align-items: stretch;
+    align-items: flex-end;
+    position: relative;
+    z-index: 2;
 }
 
 .ctl {
@@ -513,42 +516,124 @@ body.running #tray {
     line-height: 24px;
 }
 
-.play {
+/* ---- the signature paw PLAY button ---- */
+.paw {
     flex: 1;
-    min-height: 60px;
-    border-radius: 20px;
-    background: var(--go);
-    color: #fff;
-    box-shadow: 0 5px 0 var(--go-dark), inset 0 3px 0 rgba(255, 255, 255, 0.3);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
+    min-width: 96px;
+    height: 92px;
+    margin-top: -12px; /* the toes peek up a little */
+    padding: 0;
+    background: none;
+    box-shadow: none;
+    display: grid;
+    place-items: center;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+    --paw: #ff9fbd;
+    --paw-dark: #e0628a;
+    --paw-toe: #ffb3cb;
 }
 
-.play b {
-    font-size: 24px;
-    font-weight: 900;
-    letter-spacing: 0.06em;
+.paw svg {
+    width: 100px;
+    height: 94px;
+    overflow: visible;
+    transform-origin: 50% 85%;
+    transition: transform 0.08s ease-out;
+    filter: drop-shadow(0 6px 6px rgba(150, 60, 80, 0.22));
+    pointer-events: none; /* the whole button box is the hitbox: no dead zones between pads */
 }
 
-.play svg {
-    width: 28px;
-    height: 28px;
+.paw .pawShadow {
+    fill: var(--paw-dark);
 }
 
-.play:active {
-    transform: translateY(4px);
-    box-shadow: 0 1px 0 var(--go-dark);
+.paw .toe {
+    fill: var(--paw-toe);
+    stroke: var(--paw-dark);
+    stroke-width: 2.5;
 }
 
-.play.stop {
-    background: var(--stop);
-    box-shadow: 0 5px 0 var(--stop-dark), inset 0 3px 0 rgba(255, 255, 255, 0.3);
+.paw .pad {
+    fill: var(--paw);
+    stroke: var(--paw-dark);
+    stroke-width: 2.5;
 }
 
-.play.ready {
-    animation: ready 1.1s ease-in-out infinite;
+.paw .shine {
+    fill: #fff;
+    opacity: 0.55;
+}
+
+#pawIcon {
+    fill: #fff;
+    stroke: #fff;
+    stroke-width: 3;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+}
+
+/* press: squash down; release: spring back with a little wobble */
+.paw.pressed svg {
+    transform: translateY(4px) scale(1.1, 0.84);
+}
+
+.paw.boing svg {
+    animation: pawBoing 0.42s cubic-bezier(0.3, 1.6, 0.5, 1);
+}
+
+@keyframes pawBoing {
+    0% {
+        transform: translateY(4px) scale(1.1, 0.84);
+    }
+    35% {
+        transform: translateY(-5px) scale(0.93, 1.1);
+    }
+    65% {
+        transform: translateY(1px) scale(1.04, 0.97) rotate(-3deg);
+    }
+    100% {
+        transform: none;
+    }
+}
+
+.paw.stop {
+    --paw: #ff8a7a;
+    --paw-dark: #d4503f;
+    --paw-toe: #ffa597;
+}
+
+.paw.retry {
+    --paw: #ffb26b;
+    --paw-dark: #d9813a;
+    --paw-toe: #ffc690;
+}
+
+/* everything placed: the paw wiggles, begging to be pressed */
+.paw.ready:not(.pressed):not(.boing) svg {
+    animation: pawWiggle 1.6s ease-in-out infinite;
+}
+
+@keyframes pawWiggle {
+    0%,
+    60%,
+    100% {
+        transform: none;
+    }
+    68% {
+        transform: rotate(-6deg) scale(1.04);
+    }
+    76% {
+        transform: rotate(5deg) scale(1.06);
+    }
+    84% {
+        transform: rotate(-3deg) scale(1.03);
+    }
+}
+
+#controls .ctl {
+    height: 60px;
+    align-self: flex-end;
 }
 
 /* ------------------------------------------------------------ modals */
@@ -659,8 +744,19 @@ body.running #tray {
 
 #levelGrid {
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
-    gap: 10px;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 9px;
+    max-height: min(58vh, 520px);
+    overflow-y: auto;
+    padding: 8px 8px 10px 4px;
+    margin: 0 -8px 0 -4px;
+    overscroll-behavior: contain;
+}
+
+.levelsCard {
+    max-height: 94vh;
+    display: flex;
+    flex-direction: column;
 }
 
 .lvBtn {
@@ -684,16 +780,20 @@ body.running #tray {
 }
 
 .lvNum {
-    font-size: 24px;
+    font-size: 20px;
     font-weight: 900;
     line-height: 1;
 }
 
 .lvName {
-    font-size: 9.5px;
+    font-size: 8px;
     font-weight: 800;
-    line-height: 1.1;
+    line-height: 1.05;
     text-align: center;
+    overflow: hidden;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
 }
 
 .lvBtn.current {
@@ -709,8 +809,8 @@ body.running #tray {
     position: absolute;
     top: -6px;
     right: -6px;
-    width: 26px;
-    height: 26px;
+    width: 22px;
+    height: 22px;
     border-radius: 50%;
     background: #ff8fb1;
     color: #fff;
@@ -824,7 +924,145 @@ body.running #tray {
         width: 42px !important;
         height: 42px !important;
     }
-    .play {
-        min-height: 52px;
+    .paw {
+        height: 80px;
+        margin-top: -8px;
     }
+    .paw svg {
+        width: 86px;
+        height: 81px;
+    }
+}
+
+/* ------------------------------------------------------------ crowded orders */
+
+#order.compact {
+    padding: 5px 6px;
+    gap: 4px;
+}
+
+#order.compact figure {
+    min-width: 36px;
+}
+
+#order.compact figcaption {
+    font-size: 8.5px;
+    max-width: 48px;
+}
+
+#order.compact .orderBoxes {
+    flex-wrap: wrap;
+    gap: 4px;
+}
+
+#order.compact .orderBox {
+    padding: 3px 5px 3px 4px;
+    border-radius: 11px;
+}
+
+#order.compact .orderBox .tag {
+    width: 17px;
+    height: 17px;
+    font-size: 11px;
+    border-radius: 5px;
+}
+
+/* ------------------------------------------------------------ hints */
+
+.topRight {
+    display: flex;
+    gap: 6px;
+}
+
+#tip {
+    position: absolute;
+    left: 50%;
+    top: 6px;
+    transform: translateX(-50%);
+    z-index: 6;
+    max-width: calc(100% - 20px);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px 8px 14px;
+    border-radius: 16px;
+    background: #fff8d6;
+    box-shadow: 0 3px 0 #e7c25a, inset 0 0 0 2px #f2d27a;
+    font-weight: 800;
+    font-size: 14px;
+    animation: pop 0.3s cubic-bezier(0.2, 1.5, 0.4, 1);
+}
+
+#tip .pill {
+    padding: 6px 12px;
+    font-size: 13px;
+    white-space: nowrap;
+}
+
+.trayCard.hinted {
+    animation: hinted 0.6s ease-in-out 4;
+    box-shadow: 0 4px 0 #e7c25a, inset 0 0 0 3px #ffd23f !important;
+}
+
+@keyframes hinted {
+    50% {
+        transform: translateY(-6px) scale(1.06);
+    }
+}
+
+/* ------------------------------------------------------------ level select extras */
+
+.continue {
+    width: 100%;
+    margin: 0 0 12px;
+}
+
+.lvSection {
+    grid-column: 1 / -1;
+    margin: 6px 0 0;
+    font-size: 14px;
+    font-weight: 900;
+    color: var(--ink-soft);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+}
+
+.lvBtn.next {
+    animation: ready 1.1s ease-in-out infinite;
+    box-shadow: 0 4px 0 var(--go-dark), inset 0 0 0 3px var(--go);
+}
+
+#win.finale .winCard {
+    background: #fff4fb;
+}
+
+/* ------------------------------------------------------------ dev panel (?dev) */
+
+#dev {
+    position: fixed;
+    left: 4px;
+    bottom: 4px;
+    z-index: 50;
+    max-width: 360px;
+    padding: 6px 8px;
+    border-radius: 10px;
+    background: rgba(40, 30, 50, 0.88);
+    color: #fff;
+    font: 12px/1.6 ui-monospace, monospace;
+}
+
+#dev button,
+#dev input,
+#dev select {
+    font: inherit;
+    padding: 1px 5px;
+    border-radius: 5px;
+    border: 0;
+    background: #fff;
+    color: #222;
+}
+
+#devOut {
+    color: #ffe08a;
+    white-space: pre-wrap;
 }

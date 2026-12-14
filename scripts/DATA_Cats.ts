@@ -1,7 +1,7 @@
 /**
  * DATA_Cats
  * ---------
- * Cat attributes (only colour + size in this prototype) and how each value looks.
+ * Cat attributes (colour, size, and fluffy fur) and how each value looks.
  * Adding a colour = add it to CatColor, COLORS, COLOR_LABEL and CAT_PALETTES.
  */
 
@@ -14,6 +14,8 @@ export const SIZES: CatSize[] = ['small', 'medium', 'large'];
 export interface CatAttrs {
     color: CatColor;
     size: CatSize;
+    /** Fluffy fur (from the Fluffifier). Missing = smooth. */
+    fluffy?: boolean;
 }
 
 export const COLOR_LABEL: Record<CatColor, string> = { white: 'White', orange: 'Orange', black: 'Black' };
@@ -25,12 +27,18 @@ export function sizeUp(s: CatSize): CatSize {
     return SIZES[Math.min(SIZES.length - 1, i + 1)];
 }
 
+/** One step smaller; small stays small. */
+export function sizeDown(s: CatSize): CatSize {
+    const i = SIZES.indexOf(s);
+    return SIZES[Math.max(0, i - 1)];
+}
+
 export function sameCat(a: CatAttrs, b: CatAttrs): boolean {
-    return a.color === b.color && a.size === b.size;
+    return a.color === b.color && a.size === b.size && !!a.fluffy === !!b.fluffy;
 }
 
 export function describeCat(a: CatAttrs): string {
-    return `${SIZE_LABEL[a.size]} ${COLOR_LABEL[a.color].toLowerCase()}`;
+    return `${a.fluffy ? 'Fluffy ' : ''}${a.fluffy ? SIZE_LABEL[a.size].toLowerCase() : SIZE_LABEL[a.size]} ${COLOR_LABEL[a.color].toLowerCase()}`;
 }
 
 export interface CatPalette {

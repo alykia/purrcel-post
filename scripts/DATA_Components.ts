@@ -10,7 +10,7 @@
 import { CatColor } from './DATA_Cats';
 import { Dir } from './SIM_Types';
 
-export type ComponentType = 'redirector' | 'launcher' | 'paint' | 'chonk' | 'copycat';
+export type ComponentType = 'redirector' | 'launcher' | 'paint' | 'chonk' | 'copycat' | 'smol' | 'fan' | 'teleporter' | 'fluff';
 
 export interface ComponentDef {
     type: ComponentType;
@@ -66,9 +66,42 @@ export const COMPONENTS: Record<ComponentType, ComponentDef> = {
         colorable: false,
         accent: '#8ec5ff',
     },
+    smol: {
+        type: 'smol',
+        name: 'Smol Machine',
+        blurb: 'Makes the cat one size smaller.',
+        rotations: 0,
+        colorable: false,
+        accent: '#9fe3a8',
+    },
+    fan: {
+        type: 'fan',
+        name: 'Fan',
+        blurb: 'Blows the cat up to 4 tiles over puddles, until it reaches something.',
+        rotations: 4,
+        colorable: false,
+        accent: '#a9defa',
+    },
+    teleporter: {
+        type: 'teleporter',
+        name: 'Teleporter',
+        blurb: 'In one portal, out of its twin. Same direction.',
+        rotations: 0,
+        colorable: false,
+        accent: '#cfa6ff',
+    },
+    fluff: {
+        type: 'fluff',
+        name: 'Fluffifier',
+        blurb: 'Maximum floof: makes the cat fluffy.',
+        rotations: 0,
+        colorable: false,
+        accent: '#ffc2df',
+    },
 };
 
-export const COMPONENT_ORDER: ComponentType[] = ['redirector', 'launcher', 'paint', 'chonk', 'copycat'];
+/** Order machines are introduced in the campaign (and listed in trays). */
+export const COMPONENT_ORDER: ComponentType[] = ['redirector', 'launcher', 'paint', 'chonk', 'copycat', 'smol', 'fan', 'teleporter', 'fluff'];
 
 /** A machine on the board. `dir` is ignored by machines without arrows. */
 export interface Placement {
@@ -79,13 +112,18 @@ export interface Placement {
     color?: CatColor;
     /** Part of the level: cannot be moved, rotated or removed. */
     fixed?: boolean;
+    /** Teleporters: which pair this portal belongs to (0, 1, ...). */
+    pair?: number;
 }
 
 /** Tiles a launched cat flies (it lands exactly this many tiles away). */
 export const LAUNCH_DISTANCE = 3;
 
-/** Max cats alive at once; a Copycat past this jams and lets the cat through uncopied. */
-export const MAX_CATS = 12;
+/** Tiles a Fan blows a cat at most (it stops early at a machine, box or crate). */
+export const FAN_RANGE = 4;
+
+/** Max cats in one run; a Copycat past this jams and lets the cat through uncopied. */
+export const MAX_CATS = 16;
 
 /** A cat still walking after this many ticks is going in circles. */
 export const MAX_TICKS = 70;
@@ -101,6 +139,13 @@ export const TIMING = {
     paint: 0.75,
     chonk: 0.9,
     copy: 1.0,
+    smol: 0.9,
+    fluff: 0.9,
+    fanSpin: 0.4,
+    /** Ticks per tile while floating on a Fan's wind. */
+    floatTile: 0.55,
+    warpIn: 0.45,
+    warpOut: 0.35,
     boxHop: 0.55,
     bump: 0.7,
     splash: 0.8,

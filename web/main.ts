@@ -1,7 +1,15 @@
 import { Game } from './game';
 
 // Stop the page itself from scrolling / zooming while dragging machines on phones.
-document.addEventListener('touchmove', (e) => e.preventDefault(), { passive: false });
+// No page panning / rubber-banding, except inside scrollable lists (the level select).
+document.addEventListener(
+    'touchmove',
+    (e) => {
+        if ((e.target as Element | null)?.closest?.('#levelGrid')) return;
+        e.preventDefault();
+    },
+    { passive: false },
+);
 document.addEventListener('gesturestart', (e) => e.preventDefault());
 
 const game = new Game();

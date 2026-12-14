@@ -1,11 +1,13 @@
 /**
  * DATA_Levels
  * -----------
- * Handcrafted levels. Each level is pure data:
+ * The level format (types + small helpers). The levels themselves live in DATA_Campaign.ts
+ * (hand-made), DATA_CampaignGen.ts (generated once, then frozen) and, for endless mode, come
+ * from the generator at run time. Each level is pure data:
  *
  *   layout   rows of tiles, one character per tile (spaces between them are ignored):
- *              .  floor      cats walk here, nothing can be built
- *              +  build pad  cats walk here, the player may place a machine
+ *              .  floor      cats walk here; the player may place a machine anywhere on it
+ *                            (except the doorway tile right in front of a door)
  *              #  crate      cats bonk into it (launched cats fly over)
  *              ~  puddle     cats refuse to get wet (launched cats fly over)
  *              A B C         delivery boxes (cats can enter from any side)
@@ -14,6 +16,9 @@
  *   tray     what the player gets to place (count, optional starting colour / direction)
  *   fixed    machines that are part of the level (locked)
  *   solution one known solution; tools/levels.ts checks it really works (never shown in game)
+ *
+ * There are no build zones: the challenge is the order, the doors and boxes, the obstacles and
+ * the tray. Levels are tuned (npx tsx tools/levels.ts --solve) to allow several solutions.
  *
  * Coordinates are (x = column, y = row), counted from the top-left tile.
  */
@@ -33,6 +38,8 @@ export interface DoorDef {
 export interface Want {
     color: CatColor;
     size: CatSize;
+    /** Fluffy fur wanted (missing = smooth). */
+    fluffy?: boolean;
     count: number;
 }
 
@@ -46,12 +53,24 @@ export interface TrayItem {
     count: number;
     color?: CatColor;
     dir?: Dir;
+    /** Teleporters: the pair these portals belong to. */
+    pair?: number;
 }
 
+export type Difficulty = 'easy' | 'medium' | 'challenging';
+
 export interface LevelDef {
+    /** Unique level number (campaign 1-50, endless 51+). */
     id: number;
+    /** Short playful name. */
     name: string;
+    /** Optional one-line hint shown under the order card ('' = none). */
     hint: string;
+    difficulty?: Difficulty;
+    /** Generator template the level came from (generated levels only). */
+    template?: string;
+    /** Generator seed (generated levels only): the same seed rebuilds the same level. */
+    seed?: number;
     layout: string[];
     doors: DoorDef[];
     boxes: BoxDef[];
@@ -60,196 +79,10 @@ export interface LevelDef {
     solution: Placement[];
 }
 
-const W = (color: CatColor, size: CatSize, count = 1): Want => ({ color, size, count });
-const cat = (color: CatColor, size: CatSize): CatAttrs => ({ color, size });
-const R: Dir = 0;
-const D: Dir = 1;
-const L: Dir = 2;
-const U: Dir = 3;
-
-export const LEVELS: LevelDef[] = [
-    {
-        id: 1,
-        name: 'First Parcel',
-        hint: 'Get kitty to the box! Drag a Slide onto a pad.',
-        layout: [
-            '. . . . .',
-            '+ + + + .',
-            '. . . . .',
-            '. # . . .',
-            '. . . A .',
-        ],
-        doors: [{ side: 'left', at: 1, cats: [cat('white', 'medium')] }],
-        boxes: [{ id: 'A', wants: [W('white', 'medium')] }],
-        tray: [{ type: 'redirector', count: 1, dir: D }],
-        solution: [{ type: 'redirector', x: 3, y: 1, dir: D }],
-    },
-    {
-        id: 2,
-        name: 'Boop!',
-        hint: 'Cats hate puddles. Boop kitty over them!',
-        layout: [
-            '. . # . . .',
-            '+ + ~ ~ . A',
-            '. . ~ . . .',
-            '# . . . . #',
-        ],
-        doors: [{ side: 'left', at: 1, cats: [cat('white', 'medium')] }],
-        boxes: [{ id: 'A', wants: [W('white', 'medium')] }],
-        tray: [{ type: 'launcher', count: 1, dir: R }],
-        solution: [{ type: 'launcher', x: 1, y: 1, dir: R }],
-    },
-    {
-        id: 3,
-        name: 'Chonk Up',
-        hint: 'Need a bigger cat?',
-        layout: [
-            '. + . . .',
-            '. + . # .',
-            '. . + + .',
-            '# . . . +',
-            '. . . . +',
-            '. . . . A',
-        ],
-        doors: [{ side: 'top', at: 1, cats: [cat('white', 'medium')] }],
-        boxes: [{ id: 'A', wants: [W('white', 'large')] }],
-        tray: [{ type: 'chonk', count: 1 }],
-        fixed: [
-            { type: 'redirector', x: 1, y: 2, dir: R, fixed: true },
-            { type: 'redirector', x: 4, y: 2, dir: D, fixed: true },
-        ],
-        solution: [{ type: 'chonk', x: 2, y: 2, dir: R }],
-    },
-    {
-        id: 4,
-        name: 'Paint Job',
-        hint: 'Paint that cat orange. Tap a machine to change it.',
-        layout: [
-            '. . . . .',
-            '+ + + + .',
-            '. # . + .',
-            '. . . + .',
-            '. # . + .',
-            '. . . A .',
-        ],
-        doors: [{ side: 'left', at: 1, cats: [cat('white', 'medium')] }],
-        boxes: [{ id: 'A', wants: [W('orange', 'medium')] }],
-        tray: [
-            { type: 'paint', count: 1, color: 'black' },
-            { type: 'redirector', count: 1, dir: D },
-        ],
-        solution: [
-            { type: 'paint', x: 1, y: 1, dir: R, color: 'orange' },
-            { type: 'redirector', x: 3, y: 1, dir: D },
-        ],
-    },
-    {
-        id: 5,
-        name: 'Big & Orange',
-        hint: 'Big AND orange. Then catch the launcher!',
-        layout: [
-            '+ + + + . .',
-            '# . # + . #',
-            '. . . + . .',
-            '~ ~ ~ . ~ ~',
-            '. # . ~ . .',
-            '. . . ~ . #',
-            'A . . + + .',
-        ],
-        doors: [{ side: 'left', at: 0, cats: [cat('white', 'medium')] }],
-        boxes: [{ id: 'A', wants: [W('orange', 'large')] }],
-        tray: [
-            { type: 'chonk', count: 1 },
-            { type: 'paint', count: 1, color: 'orange' },
-            { type: 'redirector', count: 2, dir: D },
-        ],
-        fixed: [{ type: 'launcher', x: 3, y: 3, dir: D, fixed: true }],
-        solution: [
-            { type: 'chonk', x: 1, y: 0, dir: R },
-            { type: 'redirector', x: 3, y: 0, dir: D },
-            { type: 'paint', x: 3, y: 1, dir: R, color: 'orange' },
-            { type: 'redirector', x: 3, y: 6, dir: L },
-        ],
-    },
-    {
-        id: 6,
-        name: 'Copycat',
-        hint: 'One cat in, two cats out.',
-        layout: [
-            '. . + . .',
-            '. # + # .',
-            '. . + . .',
-            '. . . . .',
-            '. . A . .',
-        ],
-        doors: [{ side: 'top', at: 2, cats: [cat('white', 'medium')] }],
-        boxes: [{ id: 'A', wants: [W('white', 'medium', 2)] }],
-        tray: [{ type: 'copycat', count: 1, dir: R }],
-        fixed: [
-            { type: 'redirector', x: 0, y: 2, dir: D, fixed: true },
-            { type: 'redirector', x: 4, y: 2, dir: D, fixed: true },
-            { type: 'redirector', x: 0, y: 4, dir: R, fixed: true },
-            { type: 'redirector', x: 4, y: 4, dir: L, fixed: true },
-        ],
-        solution: [{ type: 'copycat', x: 2, y: 2, dir: R }],
-    },
-    {
-        id: 7,
-        name: 'Two Boxes',
-        hint: 'Two boxes, one cat. Watch out for crates!',
-        layout: [
-            '. + + + . A',
-            '# . . # . .',
-            '+ + + + . #',
-            '. . # . . .',
-            '. . . . ~ .',
-            '. + + + . B',
-        ],
-        doors: [{ side: 'left', at: 2, cats: [cat('black', 'medium')] }],
-        boxes: [
-            { id: 'A', wants: [W('black', 'medium')] },
-            { id: 'B', wants: [W('black', 'medium')] },
-        ],
-        tray: [
-            { type: 'copycat', count: 1, dir: D },
-            { type: 'redirector', count: 2, dir: R },
-        ],
-        solution: [
-            { type: 'copycat', x: 1, y: 2, dir: D },
-            { type: 'redirector', x: 1, y: 0, dir: R },
-            { type: 'redirector', x: 1, y: 5, dir: R },
-        ],
-    },
-    {
-        id: 8,
-        name: 'Grand Contraption',
-        hint: 'One big orange, one plain white. Copy first!',
-        layout: [
-            '. . + . . .',
-            '# . + . . #',
-            '+ + + + + +',
-            '+ . # # . +',
-            '~ ~ ~ ~ ~ ~',
-            '+ . . . . +',
-            'A . . . . B',
-        ],
-        doors: [{ side: 'top', at: 2, cats: [cat('white', 'medium')] }],
-        boxes: [
-            { id: 'A', wants: [W('orange', 'large')] },
-            { id: 'B', wants: [W('white', 'medium')] },
-        ],
-        tray: [
-            { type: 'copycat', count: 1, dir: R },
-            { type: 'chonk', count: 1 },
-            { type: 'paint', count: 1, color: 'orange' },
-            { type: 'launcher', count: 2, dir: D },
-        ],
-        solution: [
-            { type: 'copycat', x: 2, y: 2, dir: R },
-            { type: 'chonk', x: 1, y: 2, dir: R },
-            { type: 'launcher', x: 0, y: 2, dir: D },
-            { type: 'paint', x: 0, y: 5, dir: R, color: 'orange' },
-            { type: 'launcher', x: 5, y: 2, dir: D },
-        ],
-    },
-];
+/** Helpers for writing levels by hand. */
+export const W = (color: CatColor, size: CatSize, count = 1, fluffy = false): Want => ({ color, size, count, ...(fluffy ? { fluffy: true } : {}) });
+export const cat = (color: CatColor, size: CatSize, fluffy = false): CatAttrs => ({ color, size, ...(fluffy ? { fluffy: true } : {}) });
+export const R: Dir = 0;
+export const D: Dir = 1;
+export const L: Dir = 2;
+export const U: Dir = 3;

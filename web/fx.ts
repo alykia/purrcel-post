@@ -49,6 +49,15 @@ export class Fx {
         }
     }
 
+    /** Puffs spread around a point (a ring), leaving the middle (the cat) visible. */
+    puffRing(x: number, y: number, color: string, S: number, n = 7): void {
+        for (let i = 0; i < n; i++) {
+            const a = (i / n) * TAU + rnd(-0.2, 0.2);
+            const r = S * 0.38;
+            this.add({ kind: 'puff', x: x + Math.cos(a) * r, y: y + Math.sin(a) * r * 0.8, vx: Math.cos(a) * S * 0.9, vy: Math.sin(a) * S * 0.6 - S * 0.3, drag: 3, max: rnd(0.4, 0.65), size: rnd(0.07, 0.12) * S, grow: S * 0.12, color });
+        }
+    }
+
     ring(x: number, y: number, color: string, S: number): void {
         this.add({ kind: 'ring', x, y, max: 0.45, size: S * 0.15, grow: S * 1.6, color });
     }

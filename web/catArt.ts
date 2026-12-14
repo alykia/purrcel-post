@@ -8,7 +8,7 @@ import type { Mood } from '../scripts/SIM_Run';
 export interface CatPose {
     facing?: 1 | -1;
     mood?: Mood | null;
-    /** Seconds (drives blinking and tail sway). */
+    /** Seconds (drives blinking, breathing, ears and tail). */
     time?: number;
     /** 0..1 walk bounce height. */
     bob?: number;
@@ -17,18 +17,42 @@ export interface CatPose {
     /** >0 squash (wide + short), <0 stretch. */
     squash?: number;
     alpha?: number;
-    /** Spin in radians around the cat's middle (flying). */
+    /** Tilt in radians around the cat's middle (flying, sliding). */
     rot?: number;
-    /** Per-cat offset so cats do not blink in sync. */
+    /** Per-cat offset so cats do not blink / breathe in sync. */
     seed?: number;
     shadow?: boolean;
     /** Lift off the ground in px (flying, hopping); the shadow stays on the ground. */
     lift?: number;
-    /** Extra overall scale (pop effects). */
+    /** Extra overall scale (inflating, pop effects). */
     scale?: number;
+    /** Sliding on its belly: body low and long, legs stretched front and back, tail streaming. */
+    belly?: boolean;
+    /** Airborne: all four little legs splayed out. */
+    air?: boolean;
+    /** Breathing on/off (on by default; off while walking or flying). */
+    breathe?: boolean;
 }
 
 const TAU = Math.PI * 2;
+
+/** A fluffy scalloped outline around an ellipse (path only). */
+function scallop(ctx: CanvasRenderingContext2D, cx: number, cy: number, rx: number, ry: number, n: number, bump: number, wob: number): void {
+    ctx.beginPath();
+    for (let i = 0; i <= n; i++) {
+        const a = (i / n) * TAU;
+        const x = cx + Math.cos(a) * rx;
+        const y = cy + Math.sin(a) * ry;
+        if (i === 0) {
+            ctx.moveTo(x, y);
+            continue;
+        }
+        const am = ((i - 0.5) / n) * TAU;
+        const b = bump * (1 + 0.15 * Math.sin(wob + i * 1.7));
+        ctx.quadraticCurveTo(cx + Math.cos(am) * (rx + b * 2), cy + Math.sin(am) * (ry + b * 2), x, y);
+    }
+    ctx.closePath();
+}
 
 export function drawCat(ctx: CanvasRenderingContext2D, x: number, y: number, S: number, attrs: CatAttrs, pose: CatPose = {}): void {
     const pal = CAT_PALETTES[attrs.color];
@@ -42,6 +66,9 @@ export function drawCat(ctx: CanvasRenderingContext2D, x: number, y: number, S: 
     const mood = pose.mood ?? null;
     const lift = pose.lift ?? 0;
     const bob = (pose.bob ?? 0) * 0.07 * S;
+    const belly = !!pose.belly;
+    const fluffy = !!attrs.fluffy;
+    const air = !!pose.air;
 
     ctx.save();
     ctx.globalAlpha *= pose.alpha ?? 1;
@@ -52,7 +79,7 @@ export function drawCat(ctx: CanvasRenderingContext2D, x: number, y: number, S: 
         const sh = Math.max(0.35, 1 - lift / (S * 2.2));
         ctx.fillStyle = 'rgba(90,55,30,0.2)';
         ctx.beginPath();
-        ctx.ellipse(x, y, 0.32 * k * wM * sh, 0.085 * k * sh, 0, 0, TAU);
+        ctx.ellipse(x, y, (belly ? 0.42 : 0.32) * k * wM * sh, 0.085 * k * sh, 0, 0, TAU);
         ctx.fill();
     }
 
@@ -62,62 +89,110 @@ export function drawCat(ctx: CanvasRenderingContext2D, x: number, y: number, S: 
         ctx.rotate(pose.rot);
         ctx.translate(0, 0.4 * k);
     }
-    const sq = pose.squash ?? 0;
+    // Gentle breathing when not busy moving.
+    const breath = pose.breathe === false || belly || air ? 0 : Math.sin(time * 2.6 + seed * 2) * 0.025;
+    const sq = (pose.squash ?? 0) + breath;
     ctx.save();
     ctx.scale((1 + sq * 0.6) * facing, 1 - sq);
 
     // ---- tail (behind the body) ----
-    const sway = Math.sin(time * 2.2 + seed) * 0.08 * k;
+    const sway = Math.sin(time * (belly || air ? 14 : 2.2) + seed) * (belly || air ? 0.05 : 0.08) * k;
     const tail = () => {
         ctx.beginPath();
-        ctx.moveTo(-0.18 * k * wM, -0.14 * k);
-        ctx.bezierCurveTo(-0.46 * k * wM, -0.12 * k, -0.48 * k * wM, -0.42 * k, -0.36 * k * wM + sway, -0.6 * k);
+        if (belly) {
+            ctx.moveTo(-0.3 * k * wM, -0.14 * k);
+            ctx.bezierCurveTo(-0.45 * k * wM, -0.16 * k + sway, -0.55 * k * wM, -0.12 * k - sway, -0.68 * k * wM, -0.2 * k + sway);
+        } else if (air) {
+            ctx.moveTo(-0.22 * k * wM, -0.2 * k);
+            ctx.bezierCurveTo(-0.42 * k * wM, -0.3 * k, -0.5 * k * wM, -0.1 * k + sway, -0.62 * k * wM, -0.28 * k + sway);
+        } else {
+            ctx.moveTo(-0.18 * k * wM, -0.14 * k);
+            ctx.bezierCurveTo(-0.46 * k * wM, -0.12 * k, -0.48 * k * wM, -0.42 * k, -0.36 * k * wM + sway, -0.6 * k);
+        }
     };
-    ctx.lineWidth = 0.12 * k + lw * 2;
+    const tw = (fluffy ? 0.22 : 0.12) * k;
+    ctx.lineWidth = tw + lw * 2;
     ctx.strokeStyle = pal.outline;
     tail();
     ctx.stroke();
-    ctx.lineWidth = 0.12 * k;
+    ctx.lineWidth = tw;
     ctx.strokeStyle = pal.fur;
     tail();
     ctx.stroke();
 
+    // ---- legs drawn behind the body when sliding / flying ----
+    const paw = (px: number, py: number, rx = 0.075, ry = 0.05, rot = 0) => {
+        ctx.fillStyle = pal.fur;
+        ctx.strokeStyle = pal.outline;
+        ctx.beginPath();
+        ctx.ellipse(px, py, rx * k, ry * k, rot, 0, TAU);
+        ctx.fill();
+        ctx.stroke();
+    };
+    ctx.lineWidth = lw;
+    if (belly) {
+        const kick = Math.sin(time * 20 + seed) * 0.02 * k;
+        paw(-0.36 * k * wM, -0.05 * k + kick, 0.09, 0.045);
+        paw(-0.3 * k * wM, -0.02 * k - kick, 0.09, 0.045);
+    } else if (air) {
+        const flail = Math.sin(time * 18 + seed) * 0.03 * k;
+        paw(-0.3 * k * wM, -0.02 * k + flail, 0.07, 0.05, 0.6);
+        paw(0.3 * k * wM, -0.02 * k - flail, 0.07, 0.05, -0.6);
+    }
+
     // ---- body ----
+    const bodyY = belly ? -0.13 * k : -0.2 * k;
+    const bodyRx = (belly ? 0.37 : 0.29) * k * wM;
+    const bodyRy = (belly ? 0.15 : 0.215) * k;
     ctx.lineWidth = lw;
     ctx.strokeStyle = pal.outline;
     ctx.fillStyle = pal.fur;
-    ctx.beginPath();
-    ctx.ellipse(0, -0.2 * k, 0.29 * k * wM, 0.215 * k, 0, 0, TAU);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = pal.muzzle;
-    ctx.beginPath();
-    ctx.ellipse(0.02 * k, -0.15 * k, 0.15 * k * wM, 0.12 * k, 0, 0, TAU);
-    ctx.fill();
-
-    // ---- paws ----
-    const walk = pose.walk ?? 0;
-    for (const s of [-1, 1]) {
-        const up = Math.max(0, Math.sin(walk + (s > 0 ? 0 : Math.PI))) * 0.05 * k;
-        ctx.fillStyle = pal.fur;
-        ctx.beginPath();
-        ctx.ellipse(s * 0.12 * k * wM, -0.03 * k - up, 0.075 * k, 0.05 * k, 0, 0, TAU);
+    if (fluffy) {
+        // a cloud of floof around the body (the scallops show outside the body)
+        scallop(ctx, 0, bodyY, bodyRx * 1.1, bodyRy * 1.14, 13, Math.max(bodyRx, bodyRy) * 0.16, time * 0.6 + seed);
         ctx.fill();
         ctx.stroke();
+    }
+    ctx.beginPath();
+    ctx.ellipse(0, bodyY, bodyRx, bodyRy, 0, 0, TAU);
+    ctx.fill();
+    if (!fluffy) ctx.stroke();
+    ctx.fillStyle = pal.muzzle;
+    ctx.beginPath();
+    ctx.ellipse(0.02 * k, bodyY + 0.05 * k, bodyRx * 0.52, bodyRy * 0.56, 0, 0, TAU);
+    ctx.fill();
+
+    // ---- front paws ----
+    const walk = pose.walk ?? 0;
+    if (belly) {
+        // stretched out in front, like superman
+        paw(0.4 * k * wM, -0.08 * k, 0.09, 0.045);
+        paw(0.34 * k * wM, -0.03 * k, 0.09, 0.045);
+    } else if (air) {
+        const flail = Math.cos(time * 18 + seed) * 0.03 * k;
+        paw(-0.18 * k * wM, 0.03 * k + flail, 0.065, 0.055, 0.3);
+        paw(0.18 * k * wM, 0.03 * k - flail, 0.065, 0.055, -0.3);
+    } else {
+        for (const s of [-1, 1]) {
+            const up = Math.max(0, Math.sin(walk + (s > 0 ? 0 : Math.PI))) * 0.05 * k;
+            paw(s * 0.12 * k * wM, -0.03 * k - up);
+        }
     }
 
     // ---- head ----
     const hr = 0.27 * k * headMul;
     const hrx = hr * (1 + (wM - 1) * 0.4);
-    const hy = -0.5 * k - hr * 0.08;
+    const hy = belly ? -0.33 * k : -0.5 * k - hr * 0.08;
     ctx.save();
-    ctx.translate(0.02 * k, hy);
+    ctx.translate(belly ? 0.22 * k * wM : 0.02 * k, hy);
 
     // ears
     for (const s of [-1, 1]) {
-        const twitch = s === 1 ? Math.max(0, Math.sin(time * 0.9 + seed * 3) - 0.97) * 6 : 0;
+        // Now and then one ear flicks; sliding / flying ears are blown back.
+        const flick = Math.max(0, Math.sin(time * (s === 1 ? 1.3 : 0.9) + seed * 3 + (s === 1 ? 0 : 2)) - 0.94) * 5;
+        const twitch = belly || air ? -1.1 : flick * s;
         ctx.save();
-        ctx.rotate(twitch * 0.15 * s);
+        ctx.rotate(twitch * 0.15);
         ctx.fillStyle = pal.fur;
         ctx.beginPath();
         ctx.moveTo(s * 0.86 * hrx, -0.28 * hr);
@@ -137,10 +212,15 @@ export function drawCat(ctx: CanvasRenderingContext2D, x: number, y: number, S: 
     }
 
     ctx.fillStyle = pal.fur;
+    if (fluffy) {
+        scallop(ctx, 0, hr * 0.02, hrx * 1.1, hr * 1.02, 15, hr * 0.15, time * 0.4 + seed * 2);
+        ctx.fill();
+        ctx.stroke();
+    }
     ctx.beginPath();
     ctx.ellipse(0, 0, hrx, hr * 0.92, 0, 0, TAU);
     ctx.fill();
-    ctx.stroke();
+    if (!fluffy) ctx.stroke();
 
     if (pal.stripe) {
         ctx.strokeStyle = pal.stripe;
