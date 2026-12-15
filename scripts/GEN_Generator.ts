@@ -27,6 +27,7 @@ import { CatTrack, simulate, SimResult } from './SIM_Run';
 import { Dir, DX, DY, opposite, Side } from './SIM_Types';
 import { validateLevel } from './GEN_Validate';
 import { levelName, TEMPLATE_HINTS } from './GEN_Names';
+import { analyzeDifficulty, DIFFICULTY } from './GEN_Difficulty';
 
 export type Tier = Difficulty;
 export type TemplateId =
@@ -39,9 +40,10 @@ export type TemplateId =
     | 'airborne'
     | 'teleport'
     | 'mixed'
-    | 'chaos';
+    | 'chaos'
+    | 'combo';
 
-export const TEMPLATES: TemplateId[] = ['directional', 'obstacle', 'transform', 'duplicate', 'branching', 'specialize', 'airborne', 'teleport', 'mixed', 'chaos'];
+export const TEMPLATES: TemplateId[] = ['directional', 'obstacle', 'transform', 'duplicate', 'branching', 'specialize', 'airborne', 'teleport', 'mixed', 'chaos', 'combo'];
 
 /** Machines each template needs to exist at all. */
 const TEMPLATE_NEEDS: Record<TemplateId, ComponentType[][]> = {
@@ -55,6 +57,7 @@ const TEMPLATE_NEEDS: Record<TemplateId, ComponentType[][]> = {
     teleport: [['teleporter']],
     mixed: [['paint', 'chonk', 'smol', 'fluff'], ['redirector']],
     chaos: [['paint', 'chonk', 'smol', 'fluff', 'copycat']],
+    combo: [['paint', 'chonk', 'smol', 'fluff'], ['redirector'], ['copycat', 'launcher', 'fan', 'teleporter']],
 };
 
 export interface GenOptions {
@@ -65,6 +68,19 @@ export interface GenOptions {
     /** Level id to stamp on the result. */
     id?: number;
     maxAttempts?: number;
+    /** Reference pieces to aim for (overrides the tier's range). */
+    pieces?: [number, number];
+    /** Accept only levels whose GEN_Difficulty score lands in this band. */
+    band?: [number, number];
+    /** Reject levels with an obvious shortcut (default: on for medium and challenging). */
+    noShortcut?: boolean;
+    /** Simulations the shortcut search may spend per candidate (default DIFFICULTY.budget.generator). */
+    shortcutBudget?: number;
+    /** Chance of a second start spot (overrides the tier's). */
+    second?: number;
+    /** Board size limits (override the tier's). */
+    w?: [number, number];
+    h?: [number, number];
 }
 
 export interface GenStats {
@@ -117,14 +133,17 @@ export function generateLevel(seed: number, opts: GenOptions): GenOutput {
     // still makes the same level for a seed whenever no extra start spot is rolled.
     const startRng = makeRng((seed ^ 0x5bd1e995) >>> 0);
     const allowed = opts.allowed ?? (Object.keys(COMPONENTS) as ComponentType[]);
-    const options = templatesFor(allowed);
-    const template: TemplateId = opts.template && options.includes(opts.template) ? opts.template : pick<TemplateId>(rng, options.length ? options : ['directional']);
+    // 'combo' is only picked when asked for (campaign plan / endless plan), so other seeds keep
+    // their templates.
+    const options = templatesFor(allowed).filter((t) => t !== 'combo');
+    const template: TemplateId = opts.template && templatesFor(allowed).includes(opts.template) ? opts.template : pick<TemplateId>(rng, options.length ? options : ['directional']);
+    const noShortcut = opts.noShortcut ?? opts.tier !== 'easy';
     const stats: GenStats = { attempts: 0, rejects: {}, ms: 0 };
     const reject = (why: string) => (stats.rejects[why] = (stats.rejects[why] ?? 0) + 1);
     const max = opts.maxAttempts ?? 60;
     for (let i = 0; i < max; i++) {
         stats.attempts++;
-        const res = attempt(rng, startRng, template, opts.tier, allowed, opts.id ?? 0, seed);
+        const res = attempt(rng, startRng, template, opts.tier, allowed, opts.id ?? 0, seed, opts);
         if (typeof res === 'string') {
             reject(res);
             continue;
@@ -133,6 +152,27 @@ export function generateLevel(seed: number, opts: GenOptions): GenOutput {
         if (errs.length) {
             reject(`invalid: ${errs[0].replace(/[@\d,.]+/g, '').trim()}`);
             continue;
+        }
+        if (opts.pieces && (res.solution.length < opts.pieces[0] || res.solution.length > opts.pieces[1] + 1)) {
+            reject('wrong number of pieces');
+            continue;
+        }
+        // Difficulty: no obvious shortcut (a solution clearly shorter than the reference), and
+        // the score inside the requested band. Bounded search, so this stays fast.
+        if (noShortcut || opts.band) {
+            const d = analyzeDifficulty(res, { budget: opts.shortcutBudget ?? DIFFICULTY.budget.generator, search: noShortcut });
+            if (noShortcut && d.shortcut) {
+                reject('trivial: shortcut solution');
+                continue;
+            }
+            if (opts.band && d.score < opts.band[0]) {
+                reject('too easy for its band');
+                continue;
+            }
+            if (opts.band && d.score > opts.band[1]) {
+                reject('too hard for its band');
+                continue;
+            }
         }
         stats.ms = Date.now() - t0;
         return { level: res, template, stats };
@@ -168,8 +208,8 @@ const TIER_SIZE: Record<Tier, { pieces: [number, number]; w: [number, number]; h
     challenging: { pieces: [4, 6], w: [6, 6], h: [6, 8], obstacles: [3, 7] },
 };
 
-function recipe(r: Rng, tpl: TemplateId, tier: Tier, allowed: ComponentType[]): Recipe {
-    const [lo, hi] = TIER_SIZE[tier].pieces;
+function recipe(r: Rng, tpl: TemplateId, tier: Tier, allowed: ComponentType[], want?: [number, number]): Recipe {
+    const [lo, hi] = want ?? TIER_SIZE[tier].pieces;
     const n = ri(r, lo, hi);
     const has = (c: ComponentType) => allowed.includes(c);
     const mover = (): Op => {
@@ -191,7 +231,7 @@ function recipe(r: Rng, tpl: TemplateId, tier: Tier, allowed: ComponentType[]): 
             base.obstacles += 3;
             break;
         case 'transform':
-            base.ops = [...fill(Math.min(3, n), () => T), ...(r() < 0.5 && has('redirector') ? [{ kind: 'turn' } as Op] : [])];
+            base.ops = [...fill(Math.min(3, n), () => T), ...(n > 3 ? fill(n - 3, mover) : r() < 0.5 && has('redirector') ? [{ kind: 'turn' } as Op] : [])];
             break;
         case 'duplicate':
             base.ops = [{ kind: 'copy' }, ...fill(n - 1, mover)];
@@ -201,7 +241,7 @@ function recipe(r: Rng, tpl: TemplateId, tier: Tier, allowed: ComponentType[]): 
             base.ops = [...fill(r() < 0.5 ? 1 : 0, mover), { kind: 'copy' }, ...fill(Math.max(1, n - 1), mover)];
             break;
         case 'specialize':
-            base.ops = [{ kind: 'copy' }, T, ...(n >= 3 ? [T] : []), ...fill(n - 3, mover)];
+            base.ops = [{ kind: 'copy' }, T, ...(n >= 3 ? [T] : []), ...(n >= 6 ? [T] : []), ...fill(n - (n >= 6 ? 4 : 3), mover)];
             base.specialize = true;
             break;
         case 'airborne':
@@ -213,14 +253,31 @@ function recipe(r: Rng, tpl: TemplateId, tier: Tier, allowed: ComponentType[]): 
             base.wall = true;
             break;
         case 'mixed':
-            base.ops = shuffle(r, [T, T, ...fill(Math.max(1, n - 2), mover)]);
+            base.ops = shuffle(r, [T, T, ...(n >= 6 ? [T] : []), ...fill(Math.max(1, n - (n >= 6 ? 3 : 2)), mover)]);
             break;
         case 'chaos':
             base.doorCats = ri(r, 2, 3);
             base.ops = [T, ...(has('copycat') && r() < 0.6 ? [{ kind: 'copy' } as Op] : []), ...fill(tier === 'easy' ? 0 : 1, () => T)];
+            if (want && base.ops.length < n) base.ops.push(...fill(n - base.ops.length, () => (r() < 0.35 ? T : mover())));
             base.shareBox = true;
-            base.obstacles = Math.min(base.obstacles, 2);
+            base.obstacles = Math.min(base.obstacles, want ? 4 : 2);
             break;
+        case 'combo': {
+            // Advanced mix: a branch maker (copy / portal / flight), 2-3 different makeovers on
+            // different branches, and routing in between. Never just one long straight chain.
+            const special: Op[] = [];
+            if (has('copycat')) special.push({ kind: 'copy' });
+            const extra: Op[] = [];
+            if (has('teleporter') && r() < 0.35) extra.push({ kind: 'teleport' });
+            if (has('launcher') && r() < 0.5) extra.push({ kind: 'launch' });
+            else if (has('fan') && r() < 0.5) extra.push({ kind: 'fan' });
+            const nT = n >= 7 ? 3 : 2;
+            const used = special.length + extra.length * 1 + nT + extra.filter((o) => o.kind === 'teleport').length;
+            base.ops = [...special, T, ...shuffle(r, [...fill(nT - 1, () => T), ...extra, ...fill(Math.max(1, n - used), mover)])];
+            base.specialize = special.length > 0;
+            base.shareBox = r() < 0.3;
+            break;
+        }
     }
     // Only use machines the player has met.
     base.ops = base.ops.filter((o) => o.kind !== 'copy' || has('copycat'));
@@ -262,11 +319,11 @@ function pickPad(r: Rng, w: number, h: number, taken: Set<string>): DoorDef | nu
     return null;
 }
 
-function attempt(r: Rng, r2: Rng, tpl: TemplateId, tier: Tier, allowed: ComponentType[], id: number, seed: number): LevelDef | string {
+function attempt(r: Rng, r2: Rng, tpl: TemplateId, tier: Tier, allowed: ComponentType[], id: number, seed: number, opts: GenOptions): LevelDef | string {
     const sz = TIER_SIZE[tier];
-    const w = ri(r, ...sz.w);
-    const h = ri(r, ...sz.h);
-    const rec = recipe(r, tpl, tier, allowed);
+    const w = ri(r, ...(opts.w ?? sz.w));
+    const h = ri(r, ...(opts.h ?? sz.h));
+    const rec = recipe(r, tpl, tier, allowed, opts.pieces);
     if (!rec.ops.length) return 'empty recipe';
 
     // ---- door + cats ----
@@ -283,7 +340,7 @@ function attempt(r: Rng, r2: Rng, tpl: TemplateId, tier: Tier, allowed: Componen
     // board instead of a door, sometimes a second spot sends in another cat.
     const variety = START_VARIETY[tier];
     const wantPad = r2() < variety.pad;
-    const wantSecond = rec.ops.length >= 2 && tpl !== 'teleport' && r2() < (tpl === 'chaos' && tier === 'easy' ? 0.2 : variety.second);
+    const wantSecond = rec.ops.length >= 2 && tpl !== 'teleport' && r2() < (opts.second ?? (tpl === 'chaos' && tier === 'easy' ? 0.2 : variety.second));
     if (wantPad) {
         const p = pickPad(r2, w, h, new Set());
         if (p) doors[0] = { ...p, cats: doorCats };

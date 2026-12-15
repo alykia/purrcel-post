@@ -17,6 +17,7 @@ const NAMES: Record<TemplateId, string[]> = {
     teleport: ['Questionably Fast Shipping', 'Portal Purrsonnel', 'Beam Me Up, Kitty', 'Shortcut', 'Now You See Me'],
     mixed: ['Handle With Paws', 'The Chonkening', 'Fragile: Cat', 'Deluxe Package', 'Signature Required', 'Priority Purr'],
     chaos: ['Too Many Cats', 'Cat Rush Hour', 'Bulk Order', 'Meow Mix', 'Family Pack', 'Kitten Caboodle'],
+    combo: ['The Works', 'Rube Goldbergian', 'Overnight Delivery', 'Purr-fect Storm', 'Department of Cats', 'Full Service', 'Kitty Logistics', 'Cat-astrophe Averted', 'Grand Central Purr', 'Paws and Effect', 'Mew Year Rush', 'Feline Fine Print'],
 };
 
 const TIER_SUFFIX: Record<Tier, string[]> = {
@@ -36,6 +37,7 @@ export const TEMPLATE_HINTS: Record<TemplateId, string[]> = {
     teleport: ['Questionably fast shipping.', 'Some walls need a shortcut.'],
     mixed: ['A little bit of everything.', 'Check the order twice.'],
     chaos: ['Here they come!', 'Everyone gets the treatment.'],
+    combo: ['Everything you know. All at once.', 'Read every order before you build.', 'Some cats can share a machine.', 'Plan the whole route first.'],
 };
 
 export function levelName(r: () => number, tpl: TemplateId, tier: Tier): string {

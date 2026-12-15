@@ -498,6 +498,39 @@ body.running #tray {
     pointer-events: none;
 }
 
+/* 6+ machine types: cards share the width evenly */
+#tray.many {
+    gap: 5px;
+}
+
+#tray.many .trayCard {
+    flex: 1 1 0;
+    min-width: 0;
+    max-width: 92px;
+    border-radius: 13px;
+}
+
+#tray.many .trayCard .name {
+    font-size: 9px;
+}
+
+#tray.many .trayCard .count {
+    min-width: 22px;
+    height: 20px;
+    font-size: 11.5px;
+    padding: 0 4px;
+    right: -3px;
+}
+
+/* 7+ types: icon only (the name stays in the button's tooltip / label) */
+#tray.lots .trayCard {
+    justify-content: center;
+}
+
+#tray.lots .trayCard .name {
+    display: none;
+}
+
 .trayCard .name {
     font-size: 10.5px;
     font-weight: 900;
@@ -1211,4 +1244,11 @@ body.running #tray {
 
 #order figure canvas {
     position: relative;
+}
+
+/* narrow cards: the icon shrinks with the card (it is square) */
+#tray.many .trayCard canvas {
+    width: min(42px, 100%) !important;
+    height: auto !important;
+    aspect-ratio: 1;
 }

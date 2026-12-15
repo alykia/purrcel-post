@@ -14,51 +14,67 @@ import { HAND_LEVELS, knownMachines } from '../scripts/DATA_Campaign';
 import { LevelDef } from '../scripts/DATA_Levels';
 import { generateLevel, TemplateId, Tier } from '../scripts/GEN_Generator';
 import { validateLevel } from '../scripts/GEN_Validate';
+import { analyzeDifficulty, DIFFICULTY } from '../scripts/GEN_Difficulty';
+import { ENDLESS_RHYTHM, endlessOptions } from '../scripts/GEN_Endless';
 
-const PLAN: Record<number, [TemplateId, Tier]> = {
-    13: ['transform', 'easy'],
-    15: ['chaos', 'easy'],
-    16: ['airborne', 'easy'],
-    17: ['duplicate', 'easy'],
-    18: ['teleport', 'easy'],
-    19: ['mixed', 'easy'],
-    21: ['obstacle', 'medium'],
-    22: ['chaos', 'easy'],
-    24: ['airborne', 'medium'],
-    25: ['branching', 'medium'],
-    27: ['teleport', 'medium'],
-    28: ['transform', 'medium'],
-    29: ['duplicate', 'medium'],
-    30: ['chaos', 'medium'],
-    31: ['mixed', 'medium'],
-    33: ['directional', 'medium'],
-    34: ['branching', 'medium'],
-    35: ['chaos', 'easy'],
-    36: ['airborne', 'medium'],
-    37: ['mixed', 'challenging'],
-    39: ['teleport', 'medium'],
-    40: ['specialize', 'medium'],
-    41: ['transform', 'easy'],
-    42: ['obstacle', 'challenging'],
-    43: ['specialize', 'challenging'],
-    45: ['airborne', 'challenging'],
-    46: ['mixed', 'challenging'],
-    47: ['duplicate', 'easy'],
-    48: ['teleport', 'challenging'],
-    49: ['branching', 'challenging'],
+/**
+ * The difficulty curve (see DIFFICULTY.curve in scripts/GEN_Difficulty.ts): for each generated
+ * slot, the template, the generator tier, the number of reference pieces and the score band the
+ * level must land in. Bands rise block by block, with lower "breather" / spectacle slots mixed
+ * in, and no two neighbouring slots share a template.
+ */
+type Slot = [TemplateId, Tier, [number, number], [number, number]];
+const PLAN: Record<number, Slot> = {
+    // 13-20: simple combinations, 3-4 pieces
+    13: ['transform', 'medium', [3, 4], [4.5, 6.5]],
+    15: ['chaos', 'medium', [3, 4], [5, 7.5]], // spectacle
+    16: ['airborne', 'medium', [3, 4], [4.5, 7]],
+    17: ['duplicate', 'medium', [3, 4], [5, 8]],
+    18: ['teleport', 'medium', [3, 4], [4.5, 7.5]],
+    19: ['mixed', 'medium', [3, 4], [5.5, 8]],
+    // 21-30: more varied layouts, 4-5 pieces
+    21: ['obstacle', 'medium', [4, 5], [6, 8.5]],
+    22: ['specialize', 'medium', [4, 5], [7, 10]],
+    24: ['airborne', 'medium', [4, 5], [6, 9]],
+    25: ['branching', 'medium', [4, 5], [7, 10]],
+    27: ['teleport', 'medium', [4, 5], [6.5, 9.5]],
+    28: ['transform', 'medium', [4, 5], [6, 9]],
+    29: ['chaos', 'medium', [4, 5], [6, 8.5]], // spectacle breather
+    30: ['combo', 'challenging', [4, 6], [8, 10]],
+    // 31-40: more involved, 5-7 pieces
+    31: ['mixed', 'challenging', [5, 6], [8, 11]],
+    33: ['branching', 'challenging', [5, 7], [9, 12]],
+    34: ['airborne', 'challenging', [5, 6], [8, 11]],
+    35: ['chaos', 'challenging', [5, 6], [8, 11]], // spectacle breather
+    36: ['specialize', 'challenging', [5, 7], [9.5, 13]],
+    37: ['teleport', 'challenging', [5, 7], [8.5, 12]],
+    39: ['duplicate', 'challenging', [5, 7], [9, 12.5]],
+    40: ['combo', 'challenging', [6, 7], [10.5, 13]],
+    // 41-49: advanced but approachable, 6-9 pieces
+    41: ['mixed', 'challenging', [6, 7], [10, 13]],
+    42: ['airborne', 'challenging', [6, 8], [10, 14]],
+    43: ['specialize', 'challenging', [6, 8], [11, 15]],
+    45: ['duplicate', 'challenging', [6, 7], [10, 13]], // 44 is the spectacle breather
+    46: ['teleport', 'challenging', [6, 8], [11, 15]],
+    47: ['branching', 'challenging', [7, 8], [11.5, 15.5]],
+    48: ['combo', 'challenging', [7, 9], [13, 16.5]],
+    49: ['combo', 'challenging', [7, 9], [12.5, 16.5]],
 };
+
+/** Board sizes per block: more room for more pieces (always within one phone screen). */
+const sizeFor = (id: number): { w: [number, number]; h: [number, number] } => (id <= 20 ? { w: [5, 6], h: [5, 7] } : id <= 30 ? { w: [5, 6], h: [6, 7] } : id <= 40 ? { w: [6, 7], h: [6, 8] } : { w: [6, 7], h: [7, 8] });
 
 const names = new Set(HAND_LEVELS.map((l) => l.name.replace(/ (Jr\.|Lite|II|Deluxe|Supreme|Extreme|Max)$/, '')));
 const out: LevelDef[] = [];
 let tries = 0;
-for (const [idStr, [template, tier]] of Object.entries(PLAN)) {
+for (const [idStr, [template, tier, pieces, band]] of Object.entries(PLAN)) {
     const id = Number(idStr);
     if (HAND_LEVELS.some((l) => l.id === id)) throw new Error(`slot ${id} is hand-made`);
     let got: LevelDef | null = null;
     for (let k = 0; k < 400 && !got; k++) {
         tries++;
         const seed = id * 1000 + k;
-        const res = generateLevel(seed, { tier, template, id, allowed: knownMachines(id) });
+        const res = generateLevel(seed, { tier, template, id, allowed: knownMachines(id), pieces, band, noShortcut: true, shortcutBudget: DIFFICULTY.budget.report, ...sizeFor(id), maxAttempts: 120 });
         const lv = res.level;
         if (!lv) continue;
         const base = lv.name.replace(/ (Jr\.|Lite|II|Deluxe|Supreme|Extreme|Max)$/, '');
@@ -72,14 +88,14 @@ for (const [idStr, [template, tier]] of Object.entries(PLAN)) {
     }
     if (!got) throw new Error(`no level for slot ${id}`);
     out.push(got);
-    console.log(`L${id} ${template}/${tier}: "${got.name}" seed ${got.seed}, ${got.solution.length} pieces`);
+    console.log(`L${id} ${template}/${tier}: "${got.name}" seed ${got.seed}, ${got.solution.length} pieces, score ${analyzeDifficulty(got, { search: false }).score}`);
 }
 
+// Reserve: built exactly like endless levels (same rhythm of difficulty), from other seeds.
 const reserve: LevelDef[] = [];
-const tiers: Tier[] = ['easy', 'medium', 'medium', 'challenging'];
 for (let i = 0; reserve.length < 24; i++) {
-    const tier = tiers[i % tiers.length];
-    const res = generateLevel(900_000 + i * 31, { tier, id: 0 });
+    const slot = ENDLESS_RHYTHM[reserve.length % ENDLESS_RHYTHM.length];
+    const res = generateLevel(900_000 + i * 31, { ...endlessOptions(slot), id: 0 });
     if (res.level && !validateLevel(res.level, { strict: true }).length) reserve.push(res.level);
 }
 

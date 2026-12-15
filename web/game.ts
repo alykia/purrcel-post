@@ -7,6 +7,7 @@ import { COMPONENTS, ComponentType, Placement, TIMING } from '../scripts/DATA_Co
 import { LevelDef, TrayItem } from '../scripts/DATA_Levels';
 import { CAMPAIGN } from '../scripts/DATA_Campaign';
 import { CAMPAIGN_LENGTH, endlessLevel } from '../scripts/GEN_Endless';
+import GenWorker from './genWorker?worker&inline';
 import { FAIL_MESSAGES, SUCCESS_MESSAGES, SUCCESS_SUBTITLES } from '../scripts/DATA_Messages';
 import { Board } from '../scripts/SIM_Board';
 import { SimEvent, SimResult, simulate } from '../scripts/SIM_Run';
@@ -14,6 +15,7 @@ import { Dir, hash, opposite, rotCW } from '../scripts/SIM_Types';
 import { Sfx } from './audio';
 import { generateLevel, TEMPLATES, TemplateId, Tier } from '../scripts/GEN_Generator';
 import { validateLevel } from '../scripts/GEN_Validate';
+import { analyzeDifficulty, curveFor } from '../scripts/GEN_Difficulty';
 import { catPreviewCanvas } from './catArt';
 import { ICONS } from './icons';
 import { BOX_TAG_COLORS, drawMachine, PAINT_SWATCH, PAD_COLORS } from './machineArt';
@@ -134,8 +136,37 @@ export class Game {
     }
 
     /** Generate the next endless level while the player is busy, so Next is instant. */
+    /** Background generator (endless levels); null if workers are unavailable. */
+    private worker: Worker | null | undefined;
+    private pending = new Set<number>();
+
+    /** Prepare endless level n in the background, so it is ready when the player gets there. */
     private pregenerate(n: number): void {
-        if (n <= CAMPAIGN_LENGTH || this.gen.has(n)) return;
+        if (n <= CAMPAIGN_LENGTH || this.gen.has(n) || this.pending.has(n)) return;
+        if (this.worker === undefined) {
+            try {
+                this.worker = new GenWorker();
+                this.worker.onmessage = (e: MessageEvent<{ n: number; level: LevelDef }>) => {
+                    this.pending.delete(e.data.n);
+                    if (!this.gen.has(e.data.n)) {
+                        this.gen.set(e.data.n, e.data.level);
+                        this.saveProgress();
+                    }
+                };
+                this.worker.onerror = () => {
+                    this.worker = null;
+                    this.pending.clear();
+                };
+            } catch {
+                this.worker = null;
+            }
+        }
+        if (this.worker) {
+            this.pending.add(n);
+            this.worker.postMessage(n);
+            return;
+        }
+        // No worker: generate in an idle moment instead (same result, may take a moment).
         const idle = (window as unknown as { requestIdleCallback?: (f: () => void) => void }).requestIdleCallback ?? ((f: () => void) => setTimeout(f, 600));
         idle(() => this.levelDef(n));
     }
@@ -320,6 +351,11 @@ export class Game {
     private buildTray(): void {
         const tray = $('tray');
         tray.innerHTML = '';
+        // Many machine types: narrower cards so they all fit on a phone (the tray's height never
+        // changes). From 7 types the names go and the distinct machine shapes speak for themselves.
+        const n = this.level.tray.length;
+        tray.classList.toggle('many', n >= 6);
+        tray.classList.toggle('lots', n >= 7);
         for (const item of this.level.tray) {
             const def = COMPONENTS[item.type];
             const b = document.createElement('button');
@@ -327,6 +363,7 @@ export class Game {
             b.dataset.item = String(this.level.tray.indexOf(item));
             b.style.setProperty('--accent', def.accent);
             b.title = def.blurb;
+            b.setAttribute('aria-label', `${def.name}: ${def.blurb}`);
             const icon = document.createElement('canvas');
             this.paintMachineIcon(icon, this.pieceFor(item), 42);
             b.appendChild(icon);
@@ -924,6 +961,7 @@ export class Game {
             }
             const firstFinale = this.levelNo === CAMPAIGN_LENGTH && !this.done.has(CAMPAIGN_LENGTH);
             this.done.add(this.levelNo);
+            if (this.done.has(CAMPAIGN_LENGTH)) this.pregenerate(this.levelNo + 1);
             this.saveProgress();
             const h = hash(this.level.id * 31 + this.attempts);
             $('winTitle').textContent = SUCCESS_MESSAGES[h % SUCCESS_MESSAGES.length];
@@ -1312,6 +1350,7 @@ export class Game {
             <button id="devGo">Go</button>
             <button id="devRef">Place ref</button>
             <button id="devRun">Run</button>
+            <button id="devScore">Difficulty</button>
             <br>
             <label>Seed <input id="devSeed" type="number" value="1" style="width:6em"></label>
             <select id="devTier"><option>easy</option><option selected>medium</option><option>challenging</option></select>
@@ -1328,6 +1367,14 @@ export class Game {
             if (this.mode !== 'edit') this.backToEdit();
             this.play();
             out(this.sim!.outcome.success ? 'reference: SUCCESS' : `fail: ${this.sim!.outcome.fail?.kind}`);
+        });
+        $('devScore').addEventListener('click', () => {
+            const d = analyzeDifficulty(this.level);
+            const c = curveFor(this.levelNo);
+            out(
+                `score ${d.score} (curve ${c.score[0]}-${c.score[1]}), ${d.pieces} ref pieces, ${d.transforms} makeovers, ${d.copies} copies, ${d.startCats} cats / ${d.startSpots} starts -> ${d.deliveredCats} / ${d.boxes} boxes, ` +
+                    (d.shortcut ? `SHORTCUT: ${d.searchMin} pieces` : `no shortcut found (${d.sims} setups searched${d.searchCapped ? ', budget hit' : ''})`),
+            );
         });
         $('devGen').addEventListener('click', () => {
             const res = generateLevel(Number(val('devSeed')), { tier: val('devTier') as Tier, template: (val('devTpl') || undefined) as TemplateId | undefined, id: 999 });

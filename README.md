@@ -76,12 +76,23 @@ A level is solved when every box got exactly what it asked for and no cat went i
   then hands the player the machines. Medium and challenging levels sometimes start on a
   cushion or add a second start spot with its own cat (never on easy, except a few "lots of cats"
   levels). Templates: directional, obstacle, transform, duplicate,
-  branching, specialize, airborne, teleport, mixed, chaos. Tiers: easy, medium, challenging.
+  branching, specialize, airborne, teleport, mixed, chaos, and combo (a transform, a copy and a
+  launch/fan/teleport in one contraption; only used when asked for). Tiers: easy, medium,
+  challenging. A level can also be asked for a piece range and a difficulty score band; medium
+  and challenging candidates are rejected if a bounded search finds a solution 2+ pieces shorter
+  than the reference (a "shortcut"), or if their score falls outside the band.
+- `scripts/GEN_Difficulty.ts`: the difficulty score. One place (`DIFFICULTY`) holds the weights
+  (pieces, makeovers, copies, portals, aimed pieces, start spots, boxes, shared machines, spares,
+  crates and puddles near the route), the shortcut rule, the search budgets and the campaign
+  curve (score band and piece range per block of levels). The search behind it
+  (`scripts/GEN_Search.ts`) is bounded: it can find shortcuts, but a level it finds none for is
+  not proven to have none, and no level's minimum is claimed as proven.
 - `scripts/GEN_Validate.ts`: every level (campaign or generated) is run through the real simulation:
   legal placements, the reference solution wins with no strays, an empty board fails, every
   reference machine is needed, the tray is enough.
-- `scripts/GEN_Endless.ts`: endless levels. Level N has a fixed seed and a rotating difficulty
-  rhythm; the generated level is saved, so retrying or reloading never changes it. If generation
+- `scripts/GEN_Endless.ts`: endless levels. Level N has a fixed seed and a 10-level rhythm that
+  stays in the medium-to-advanced range (with a breather every few levels, no endless climb);
+  in the game they are generated in a background worker (`web/genWorker.ts`); the generated level is saved, so retrying or reloading never changes it. If generation
   ever fails, a level from `scripts/DATA_Reserve.ts` (24 pre-validated levels) is used.
 
 ## Tools
@@ -90,7 +101,14 @@ A level is solved when every box got exactly what it asked for and no cat went i
 - `npx tsx tools/levels.ts --solve [--level N]`: brute-forces levels and counts their solutions.
 - `npx tsx tools/gen.ts --n 300 [--tier medium] [--template teleport] [--seed 1] [--show]`: generator
   bench (success rate, rejects, timing, determinism, variety).
-- `npx tsx tools/build-campaign.ts`: regenerates `DATA_CampaignGen.ts` and `DATA_Reserve.ts`.
+- `npx tsx tools/difficulty.ts`: scores all 50 campaign levels against the curve and writes
+  `docs/difficulty-report.md` (score, band, pieces, makeovers, cats, boxes, shortcuts, validation).
+- `npx tsx tools/endless.ts --n 60`: endless bench (per-slot success, score, time, shortcuts the
+  big search still finds, reserve fallbacks, determinism).
+- `npx tsx tools/build-campaign.ts`: regenerates `DATA_CampaignGen.ts` and `DATA_Reserve.ts` from
+  the `PLAN` in that file (a template, tier, piece range and score band per generated slot).
+  Re-running it replaces the generated campaign levels whenever the generator has changed, so
+  only do it on purpose, then re-run `npm.cmd test` and `tools/difficulty.ts`.
 - In the game, `?dev`: jump to any level, place and run the reference solution, generate by seed /
   tier / template, batch-validate 50 generated puzzles.
 
