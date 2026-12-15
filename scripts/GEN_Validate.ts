@@ -6,7 +6,7 @@
  * every candidate before a player can see it.
  *
  * A level is valid when:
- *   - the layout parses and fits one phone screen,
+ *   - the layout parses and fits one phone screen, and is not too crowded to play on a phone,
  *   - fixed machines and the reference solution sit on legal tiles, never overlapping,
  *   - the reference solution only uses pieces from the tray,
  *   - running it delivers EVERY cat to a box that wanted it (no strays, loops or jams),
@@ -22,6 +22,19 @@ import { simulate } from './SIM_Run';
 /** Largest board that still reads well on a portrait phone. */
 export const MAX_W = 7;
 export const MAX_H = 8;
+/**
+ * Most of a board that may be taken up (crates, puddles, boxes, cushions, bolted machines and the
+ * reference machines), so there is always room to see the cats and move pieces with a thumb.
+ */
+export const MAX_FILL = 0.5;
+
+/** Share of the board's tiles in use (see MAX_FILL). */
+export function boardFill(lv: LevelDef, board: Board): number {
+    let used = 0;
+    for (let y = 0; y < board.h; y++) for (let x = 0; x < board.w; x++) if (board.tiles[y][x] !== 'floor') used++;
+    used += board.boxes.length + board.doors.filter((d) => d.isPad).length + (lv.fixed?.length ?? 0) + lv.solution.length;
+    return used / (board.w * board.h);
+}
 
 export interface ValidateOptions {
     /** Also require every reference piece to be needed. */
@@ -38,6 +51,8 @@ export function validateLevel(lv: LevelDef, opts: ValidateOptions = {}): string[
     }
     if (board.w > MAX_W || board.h > MAX_H) errs.push(`board ${board.w}x${board.h} is too big for one screen`);
     if (!lv.doors.length) errs.push('no doors');
+    const fill = boardFill(lv, board);
+    if (fill > MAX_FILL + 1e-9) errs.push(`board too crowded (${Math.round(fill * 100)}% full)`);
     const fixed = (lv.fixed ?? []).map((p) => ({ ...p, fixed: true }));
     const all = [...fixed, ...lv.solution];
     errs.push(...board.checkPlacements(all).map((e) => `placement: ${e}`));

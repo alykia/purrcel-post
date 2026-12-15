@@ -48,8 +48,10 @@
             </div>
             <div id="tray" aria-label="Machines"></div>
             <div id="controls">
-                <button id="btnUndo" class="ctl" title="Undo (Ctrl+Z)"><span></span><small>Undo</small></button>
-                <button id="btnReset" class="ctl" title="Clear the board"><span></span><small>Reset</small></button>
+                <div class="ctlSide left">
+                    <button id="btnUndo" class="ctl" title="Undo (Ctrl+Z)"><span></span><small>Undo</small></button>
+                    <button id="btnReset" class="ctl" title="Clear the board"><span></span><small>Reset</small></button>
+                </div>
                 <!-- The signature paw: the whole paw (toes, pad and the gaps between) is the button -->
                 <button id="btnPlay" class="paw" title="Play (Space)" aria-label="Play">
                     <svg viewBox="0 0 100 94" aria-hidden="true">
@@ -73,7 +75,9 @@
                         <g id="pawIcon"></g>
                     </svg>
                 </button>
-                <button id="btnSpeed" class="ctl" title="Playback speed"><span class="speedLbl">1×</span><small>Speed</small></button>
+                <div class="ctlSide right">
+                    <button id="btnSpeed" class="ctl" title="Playback speed"><span class="speedLbl">1×</span><small>Speed</small></button>
+                </div>
             </div>
         </footer>
 

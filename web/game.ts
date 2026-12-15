@@ -159,7 +159,17 @@ export class Game {
         this.doorPoke = this.board.doors.map(() => 99);
         this.view.fx.clear();
         $('levelNum').textContent = n <= CAMPAIGN_LENGTH ? `Level ${n} of ${CAMPAIGN_LENGTH}` : `Level ${n} · Endless`;
-        $('levelName').textContent = this.level.name;
+        const nameEl = $('levelName');
+        nameEl.textContent = this.level.name;
+        // shrink long names onto one line so the header (and the board) never changes height
+        nameEl.style.fontSize = '';
+        requestAnimationFrame(() => {
+            let fs = parseFloat(getComputedStyle(nameEl).fontSize);
+            while (nameEl.scrollWidth > nameEl.parentElement!.clientWidth && fs > 13) {
+                fs -= 1;
+                nameEl.style.fontSize = `${fs}px`;
+            }
+        });
         $('hint').textContent = this.level.hint;
         this.buildOrder();
         this.buildTray();
@@ -171,9 +181,12 @@ export class Game {
 
     private relayout(): void {
         const r = this.wrap.getBoundingClientRect();
-        this.canvas.style.width = `${r.width}px`;
+        // The canvas bleeds into the page's side padding so cats at the doors are never cut off.
+        const bleed = Math.max(0, Math.min(10, (window.innerWidth - r.width) / 2));
+        this.canvas.style.left = `${-bleed}px`;
+        this.canvas.style.width = `${r.width + bleed * 2}px`;
         this.canvas.style.height = `${r.height}px`;
-        this.view.layout(this.board, r.width, r.height);
+        this.view.layout(this.board, r.width + bleed * 2, r.height, bleed);
         this.placeToolbar();
     }
 
@@ -308,7 +321,7 @@ export class Game {
             b.style.setProperty('--accent', def.accent);
             b.title = def.blurb;
             const icon = document.createElement('canvas');
-            this.paintMachineIcon(icon, this.pieceFor(item), 52);
+            this.paintMachineIcon(icon, this.pieceFor(item), 42);
             b.appendChild(icon);
             const name = document.createElement('span');
             name.className = 'name';
@@ -565,7 +578,7 @@ export class Game {
         this.selected = null;
         this.armed = null;
         this.sfx.remove();
-        this.view.fx.puff(this.view.ox + (this.board.w * this.view.S) / 2, this.view.oy + (this.board.h * this.view.S) / 2, '#ffffff', this.view.S, 14);
+        this.view.fx.puff(this.view.ox + (this.board.w * this.view.Sx) / 2, this.view.oy + (this.board.h * this.view.Sy) / 2, '#ffffff', this.view.S, 14);
         this.changed();
     }
 
@@ -750,9 +763,8 @@ export class Game {
      * can go there, else the nearest free tile within ~0.8 tile, else the (invalid) tile under it.
      */
     private snap(px: number, py: number, ignore: Placement | null): { x: number; y: number; ok: boolean; reason: string | null } | null {
-        const S = this.view.S;
-        const fx = (px - this.view.ox) / S - 0.5;
-        const fy = (py - this.view.oy) / S - 0.5;
+        const fx = (px - this.view.ox) / this.view.Sx - 0.5;
+        const fy = (py - this.view.oy) / this.view.Sy - 0.5;
         const ux = Math.round(fx);
         const uy = Math.round(fy);
         const okAt = (x: number, y: number) => this.canPlace(x, y, ignore);
@@ -1260,7 +1272,7 @@ export class Game {
         this.hint = null;
         this.hideTip();
         this.sfx.place();
-        this.view.fx.puff(this.view.ox + (this.board.w * this.view.S) / 2, this.view.oy + (this.board.h * this.view.S) / 2, '#fff3a0', this.view.S, 14);
+        this.view.fx.puff(this.view.ox + (this.board.w * this.view.Sx) / 2, this.view.oy + (this.board.h * this.view.Sy) / 2, '#fff3a0', this.view.S, 14);
         this.changed();
     }
 

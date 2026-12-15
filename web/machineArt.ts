@@ -6,6 +6,7 @@
 import { CatColor, CAT_PALETTES } from '../scripts/DATA_Cats';
 import { ComponentType, COMPONENTS, LAUNCH_DISTANCE } from '../scripts/DATA_Components';
 import { Dir, DX, DY } from '../scripts/SIM_Types';
+import { drawChonkBalloon, drawCopyY, drawFluffCloud, drawLockBadge, drawPawLauncher, drawRoundFan, drawSlide, drawSmolFunnel } from './machineShapes';
 
 const TAU = Math.PI * 2;
 export const OUTLINE = '#5b4031';
@@ -68,7 +69,8 @@ export function drawFloor(ctx: CanvasRenderingContext2D, x: number, y: number, w
  * "+" marks where they cross. Purely a visual reference: machines still go anywhere free.
  * `a` is the visibility (1 = normal while building, ~1.8 = while dragging a machine).
  */
-export function drawGrid(ctx: CanvasRenderingContext2D, x: number, y: number, cols: number, rows: number, S: number, a: number): void {
+export function drawGrid(ctx: CanvasRenderingContext2D, x: number, y: number, cols: number, rows: number, Sx: number, Sy: number, a: number): void {
+    const S = Math.min(Sx, Sy);
     ctx.save();
     ctx.lineCap = 'round';
     // dashed lines
@@ -78,12 +80,12 @@ export function drawGrid(ctx: CanvasRenderingContext2D, x: number, y: number, co
     ctx.lineDashOffset = -S * 0.2;
     ctx.beginPath();
     for (let i = 1; i < cols; i++) {
-        ctx.moveTo(x + i * S, y + S * 0.12);
-        ctx.lineTo(x + i * S, y + rows * S - S * 0.12);
+        ctx.moveTo(x + i * Sx, y + S * 0.12);
+        ctx.lineTo(x + i * Sx, y + rows * Sy - S * 0.12);
     }
     for (let j = 1; j < rows; j++) {
-        ctx.moveTo(x + S * 0.12, y + j * S);
-        ctx.lineTo(x + cols * S - S * 0.12, y + j * S);
+        ctx.moveTo(x + S * 0.12, y + j * Sy);
+        ctx.lineTo(x + cols * Sx - S * 0.12, y + j * Sy);
     }
     ctx.stroke();
     // little crosses at the corners
@@ -94,8 +96,8 @@ export function drawGrid(ctx: CanvasRenderingContext2D, x: number, y: number, co
     ctx.beginPath();
     for (let i = 1; i < cols; i++) {
         for (let j = 1; j < rows; j++) {
-            const px = x + i * S;
-            const py = y + j * S;
+            const px = x + i * Sx;
+            const py = y + j * Sy;
             ctx.moveTo(px - k, py);
             ctx.lineTo(px + k, py);
             ctx.moveTo(px, py - k);
@@ -237,10 +239,12 @@ export function drawPuddle(ctx: CanvasRenderingContext2D, cx: number, cy: number
 // ---------------------------------------------------------------- doors
 
 /** A welcome mat just outside the board, where cats wait and enter. */
-export function drawDoor(ctx: CanvasRenderingContext2D, ex: number, ey: number, dir: Dir, S: number, t: number): void {
+export function drawDoor(ctx: CanvasRenderingContext2D, ex: number, ey: number, dir: Dir, S: number, t: number, len = S * 0.95): void {
     ctx.save();
     ctx.translate(ex, ey);
     ctx.rotate((dir * Math.PI) / 2);
+    // squeeze the mat to the space outside the board, keeping its look
+    ctx.scale(len / (S * 0.95), 1);
     // local frame: +x points into the board; mat spans x in [-0.95S, 0]
     ctx.fillStyle = 'rgba(90,55,30,0.15)';
     rr(ctx, -S * 0.95, -S * 0.4 + S * 0.04, S * 0.95, S * 0.8, S * 0.18);
@@ -426,195 +430,42 @@ export function drawMachine(ctx: CanvasRenderingContext2D, cx: number, cy: numbe
     if (m.ghost) ctx.globalAlpha *= 0.85;
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
-    const accent = COMPONENTS[m.type].accent;
-    basePlate(ctx, cx, cy, S, accent, m.fixed);
+    // Every machine draws its own silhouette (no shared square plate).
     switch (m.type) {
         case 'redirector':
-            drawRedirector(ctx, cx, cy, S, m);
+            drawSlide(ctx, cx, cy, S, m);
             break;
         case 'launcher':
-            drawLauncher(ctx, cx, cy, S, m);
+            drawPawLauncher(ctx, cx, cy, S, m);
             break;
         case 'paint':
             drawPaint(ctx, cx, cy, S, m);
             break;
         case 'chonk':
-            drawChonk(ctx, cx, cy, S, m);
+            drawChonkBalloon(ctx, cx, cy, S, m);
             break;
         case 'copycat':
-            drawCopycat(ctx, cx, cy, S, m);
+            drawCopyY(ctx, cx, cy, S, m);
             break;
         case 'smol':
-            drawSmol(ctx, cx, cy, S, m);
+            drawSmolFunnel(ctx, cx, cy, S, m);
             break;
         case 'fan':
-            drawFan(ctx, cx, cy, S, m);
+            drawRoundFan(ctx, cx, cy, S, m);
             break;
         case 'teleporter':
             drawTeleporter(ctx, cx, cy, S, m);
             break;
         case 'fluff':
-            drawFluff(ctx, cx, cy, S, m);
+            drawFluffCloud(ctx, cx, cy, S, m);
             break;
     }
-    if (m.fixed) bolts(ctx, cx, cy, S);
+    if (m.fixed) drawLockBadge(ctx, cx, cy, S);
     ctx.restore();
 }
 
 /** Portal colours per teleporter pair. */
 export const PORTAL_COLORS = ['#a66bff', '#20b8a8', '#ff8a3d'];
-
-function basePlate(ctx: CanvasRenderingContext2D, cx: number, cy: number, S: number, accent: string, fixed?: boolean): void {
-    const i = S * 0.06;
-    const w = S - 2 * i;
-    ctx.fillStyle = shade(accent, -0.25);
-    rr(ctx, cx - w / 2, cy - w / 2 + S * 0.05, w, w, S * 0.2);
-    ctx.fill();
-    ctx.fillStyle = fixed ? shade(accent, -0.08) : accent;
-    rr(ctx, cx - w / 2, cy - w / 2, w, w, S * 0.2);
-    ctx.fill();
-    ctx.strokeStyle = shade(accent, -0.4);
-    ctx.lineWidth = Math.max(1.2, S * 0.028);
-    ctx.stroke();
-    ctx.fillStyle = 'rgba(255,255,255,0.25)';
-    rr(ctx, cx - w / 2 + S * 0.05, cy - w / 2 + S * 0.04, w - S * 0.1, S * 0.08, S * 0.04);
-    ctx.fill();
-}
-
-function bolts(ctx: CanvasRenderingContext2D, cx: number, cy: number, S: number): void {
-    const d = S * 0.34;
-    for (const [sx, sy] of [
-        [-1, -1],
-        [1, -1],
-        [-1, 1],
-        [1, 1],
-    ]) {
-        const x = cx + sx * d;
-        const y = cy + sy * d;
-        ctx.fillStyle = '#d8d2cc';
-        ctx.strokeStyle = '#7d736b';
-        ctx.lineWidth = Math.max(1, S * 0.018);
-        ctx.beginPath();
-        ctx.arc(x, y, S * 0.045, 0, TAU);
-        ctx.fill();
-        ctx.stroke();
-        ctx.beginPath();
-        ctx.moveTo(x - S * 0.025, y + S * 0.025);
-        ctx.lineTo(x + S * 0.025, y - S * 0.025);
-        ctx.stroke();
-    }
-}
-
-function chevron(ctx: CanvasRenderingContext2D, x: number, s: number, color: string, width: number): void {
-    ctx.strokeStyle = color;
-    ctx.lineWidth = width;
-    ctx.beginPath();
-    ctx.moveTo(x - s, -s * 1.1);
-    ctx.lineTo(x + s * 0.4, 0);
-    ctx.lineTo(x - s, s * 1.1);
-    ctx.stroke();
-}
-
-function drawRedirector(ctx: CanvasRenderingContext2D, cx: number, cy: number, S: number, m: MachineLook): void {
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.rotate((m.dir * Math.PI) / 2);
-    const pulse = m.busy?.kind === 'slide' ? Math.sin(m.busy.u * Math.PI) : 0;
-    ctx.scale(1 + pulse * 0.06, 1 + pulse * 0.06);
-    // curved bumper lip around the three closed sides
-    const lip = () => {
-        ctx.beginPath();
-        ctx.moveTo(S * 0.26, -S * 0.34);
-        ctx.lineTo(-S * 0.12, -S * 0.34);
-        ctx.quadraticCurveTo(-S * 0.36, -S * 0.34, -S * 0.36, -S * 0.1);
-        ctx.lineTo(-S * 0.36, S * 0.1);
-        ctx.quadraticCurveTo(-S * 0.36, S * 0.34, -S * 0.12, S * 0.34);
-        ctx.lineTo(S * 0.26, S * 0.34);
-    };
-    ctx.strokeStyle = '#2f8f7a';
-    ctx.lineWidth = S * 0.13;
-    lip();
-    ctx.stroke();
-    ctx.strokeStyle = '#aef0de';
-    ctx.lineWidth = S * 0.05;
-    lip();
-    ctx.stroke();
-    // slide lane
-    ctx.fillStyle = 'rgba(255,255,255,0.35)';
-    rr(ctx, -S * 0.24, -S * 0.2, S * 0.6, S * 0.4, S * 0.18);
-    ctx.fill();
-    const glow = pulse > 0 ? '#fff27a' : '#ffffff';
-    chevron(ctx, -S * 0.02, S * 0.09, glow, S * 0.07);
-    chevron(ctx, S * 0.18, S * 0.09, glow, S * 0.07);
-    ctx.restore();
-}
-
-function drawLauncher(ctx: CanvasRenderingContext2D, cx: number, cy: number, S: number, m: MachineLook): void {
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.rotate((m.dir * Math.PI) / 2);
-    // paw position along the launch axis
-    let px = -S * 0.06;
-    let shake = 0;
-    if (m.busy?.kind === 'windup') {
-        px = -S * 0.06 - S * 0.12 * Math.min(1, m.busy.u * 1.6);
-        shake = Math.sin(m.t * 90) * S * 0.015;
-    } else if (m.busy?.kind === 'bop') {
-        const u = m.busy.u;
-        px = u < 0.25 ? -S * 0.18 + (u / 0.25) * S * 0.5 : S * 0.32 - ((u - 0.25) / 0.75) * S * 0.38;
-    } else {
-        px += Math.sin(m.t * 2.4) * S * 0.01;
-    }
-    // arrow tip
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.moveTo(S * 0.44, 0);
-    ctx.lineTo(S * 0.32, -S * 0.1);
-    ctx.lineTo(S * 0.32, S * 0.1);
-    ctx.closePath();
-    ctx.fill();
-    // housing at the back
-    ctx.fillStyle = '#e0607e';
-    ctx.strokeStyle = '#8f2f47';
-    ctx.lineWidth = Math.max(1.2, S * 0.028);
-    rr(ctx, -S * 0.42, -S * 0.22, S * 0.18, S * 0.44, S * 0.07);
-    ctx.fill();
-    ctx.stroke();
-    // spring arm
-    ctx.strokeStyle = '#8f8a96';
-    ctx.lineWidth = Math.max(1.5, S * 0.035);
-    ctx.beginPath();
-    const from = -S * 0.25;
-    const to = px - S * 0.12;
-    const coils = 5;
-    ctx.moveTo(from, 0);
-    for (let i = 1; i <= coils * 2; i++) {
-        const xx = from + ((to - from) * i) / (coils * 2);
-        ctx.lineTo(xx, (i % 2 ? -1 : 1) * S * 0.07 + shake);
-    }
-    ctx.lineTo(to, 0);
-    ctx.stroke();
-    // the big paw (seen from above), toe beans pointing forward
-    const r = S * 0.17;
-    ctx.translate(px, shake);
-    ctx.fillStyle = '#fff3e6';
-    ctx.strokeStyle = '#6b4a3a';
-    ctx.lineWidth = Math.max(1.4, S * 0.032);
-    ctx.beginPath();
-    ctx.ellipse(0, 0, r * 1.05, r * 1.15, 0, 0, TAU);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = '#ff9fb4';
-    ctx.beginPath();
-    ctx.ellipse(-r * 0.2, 0, r * 0.38, r * 0.45, 0, 0, TAU);
-    ctx.fill();
-    for (const a of [-0.95, -0.32, 0.32, 0.95]) {
-        ctx.beginPath();
-        ctx.arc(Math.cos(a) * r * 0.62, Math.sin(a) * r * 0.72, r * 0.17, 0, TAU);
-        ctx.fill();
-    }
-    ctx.restore();
-}
 
 function lwOf(S: number): number {
     return Math.max(1.2, S * 0.03);
@@ -648,6 +499,10 @@ function drawPaint(ctx: CanvasRenderingContext2D, cx: number, cy: number, S: num
     const paint = m.color ? PAINT_SWATCH[m.color] : '#ece5da';
     const u = busyU(m, 'paint');
     const lw = lwOf(S);
+    ctx.fillStyle = 'rgba(90,55,30,0.15)';
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + S * 0.2, S * 0.44, S * 0.16, 0, 0, TAU);
+    ctx.fill();
     // splat on the plate
     ctx.fillStyle = paint;
     ctx.strokeStyle = OUTLINE;
@@ -742,230 +597,6 @@ function drawPaint(ctx: CanvasRenderingContext2D, cx: number, cy: number, S: num
 }
 
 /**
- * Chonk Machine (open inflation station): a hand pump with a hose to the middle of the plate and
- * a pressure gauge. The cat stands on the plate and visibly puffs up while the pump plunges.
- */
-function drawChonk(ctx: CanvasRenderingContext2D, cx: number, cy: number, S: number, m: MachineLook): void {
-    const u = busyU(m, 'chonk', 'chonkmax');
-    const lw = lwOf(S);
-    // "+1" target ring on the plate
-    ctx.strokeStyle = 'rgba(255,255,255,0.75)';
-    ctx.lineWidth = Math.max(2, S * 0.04);
-    ctx.setLineDash([S * 0.07, S * 0.05]);
-    ctx.beginPath();
-    ctx.ellipse(cx + S * 0.05, cy + S * 0.16, S * 0.27, S * 0.13, 0, 0, TAU);
-    ctx.stroke();
-    ctx.setLineDash([]);
-    // hose from pump to the middle
-    ctx.strokeStyle = OUTLINE;
-    ctx.lineWidth = S * 0.06 + lw * 2;
-    const hose = () => {
-        ctx.beginPath();
-        ctx.moveTo(cx - S * 0.34, cy + S * 0.18);
-        ctx.quadraticCurveTo(cx - S * 0.2, cy + S * 0.36, cx + S * 0.02, cy + S * 0.2);
-    };
-    hose();
-    ctx.stroke();
-    ctx.strokeStyle = '#ff8fc0';
-    ctx.lineWidth = S * 0.06;
-    hose();
-    ctx.stroke();
-    // pump cylinder + plunging handle
-    const plunge = u >= 0 ? Math.abs(Math.sin(u * Math.PI * 3)) * S * 0.16 : 0;
-    ctx.lineWidth = lw;
-    ctx.strokeStyle = OUTLINE;
-    post(ctx, cx - S * 0.36, cy - S * 0.45 + plunge, cy - S * 0.1, S * 0.6, '#9c95a8');
-    ctx.fillStyle = '#b9a6ff';
-    rr(ctx, cx - S * 0.46, cy - S * 0.3, S * 0.2, S * 0.52, S * 0.07);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = '#7d6bd6';
-    rr(ctx, cx - S * 0.5, cy - S * 0.5 + plunge, S * 0.28, S * 0.08, S * 0.04);
-    ctx.fill();
-    ctx.stroke();
-    // gauge on a short post (right)
-    post(ctx, cx + S * 0.38, cy + S * 0.25, cy - S * 0.25, S * 0.7);
-    ctx.fillStyle = '#fff';
-    ctx.beginPath();
-    ctx.arc(cx + S * 0.38, cy - S * 0.32, S * 0.11, 0, TAU);
-    ctx.fill();
-    ctx.stroke();
-    const needle = -Math.PI * 0.85 + (u >= 0 ? Math.min(1, u * 1.2) : 0.05 + 0.03 * Math.sin(m.t * 3)) * Math.PI * 0.7 * (m.busy?.kind === 'chonkmax' ? 1.25 : 1);
-    ctx.strokeStyle = '#e0405a';
-    ctx.lineWidth = Math.max(1.5, S * 0.03);
-    ctx.beginPath();
-    ctx.moveTo(cx + S * 0.38, cy - S * 0.32);
-    ctx.lineTo(cx + S * 0.38 + Math.cos(needle) * S * 0.08, cy - S * 0.32 + Math.sin(needle) * S * 0.08);
-    ctx.stroke();
-}
-
-/**
- * Copycat (open duplicator): arrows for the two exits, two posts and a scanner bar whose green
- * light sweeps over the cat. The cat visibly splits into two right on the plate.
- */
-function drawCopycat(ctx: CanvasRenderingContext2D, cx: number, cy: number, S: number, m: MachineLook): void {
-    const u = busyU(m, 'copy');
-    const lw = lwOf(S);
-    // exit arrows on the plate (both ways along the axis)
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.rotate(m.dir % 2 === 0 ? 0 : Math.PI / 2);
-    ctx.fillStyle = '#ffffff';
-    ctx.strokeStyle = '#3d78b8';
-    ctx.lineWidth = Math.max(1.2, S * 0.025);
-    for (const s of [-1, 1]) {
-        ctx.beginPath();
-        ctx.moveTo(s * S * 0.46, 0);
-        ctx.lineTo(s * S * 0.33, -S * 0.12);
-        ctx.lineTo(s * S * 0.33, S * 0.12);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-    }
-    // two ghostly cat outlines: "one becomes two"
-    ctx.strokeStyle = 'rgba(61,120,184,0.35)';
-    ctx.setLineDash([S * 0.04, S * 0.04]);
-    for (const s of [-1, 1]) {
-        ctx.beginPath();
-        ctx.arc(s * S * 0.16, 0, S * 0.1, 0, TAU);
-        ctx.stroke();
-    }
-    ctx.setLineDash([]);
-    ctx.restore();
-    // scanner frame
-    const top = cy - S * 0.52;
-    post(ctx, cx - S * 0.4, cy + S * 0.28, top, S, '#cfe6ff');
-    post(ctx, cx + S * 0.4, cy + S * 0.28, top, S, '#cfe6ff');
-    ctx.fillStyle = '#9ccaff';
-    ctx.strokeStyle = OUTLINE;
-    ctx.lineWidth = lw;
-    rr(ctx, cx - S * 0.47, top - S * 0.08, S * 0.94, S * 0.13, S * 0.05);
-    ctx.fill();
-    ctx.stroke();
-    const on = u >= 0 ? 0.6 + 0.4 * Math.sin(m.t * 30) : 0.3 + 0.15 * Math.sin(m.t * 3);
-    ctx.fillStyle = `rgba(120,255,170,${on})`;
-    rr(ctx, cx - S * 0.36, top - S * 0.045, S * 0.72, S * 0.05, S * 0.025);
-    ctx.fill();
-    // sweeping scan light (drawn on the floor area, translucent, never hides the cat much)
-    if (u >= 0 && u < 0.55) {
-        const sy = top + (cy + S * 0.3 - top) * Math.abs(Math.sin(u * Math.PI * 2));
-        ctx.fillStyle = 'rgba(120,255,170,0.28)';
-        rr(ctx, cx - S * 0.38, sy - S * 0.03, S * 0.76, S * 0.06, S * 0.03);
-        ctx.fill();
-    }
-    ctx.fillStyle = '#3d78b8';
-    ctx.font = `900 ${S * 0.13}px ui-rounded, "Arial Rounded MT Bold", "Trebuchet MS", sans-serif`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('×2', cx, top - S * 0.02 - S * 0.12);
-}
-
-/**
- * Smol Machine (open shrink-ray): a little ray gun on a post aims at the plate; while busy it
- * zaps green rings. A "-1" sizing ring on the plate.
- */
-function drawSmol(ctx: CanvasRenderingContext2D, cx: number, cy: number, S: number, m: MachineLook): void {
-    const u = busyU(m, 'smol', 'smolmin');
-    const lw = lwOf(S);
-    ctx.strokeStyle = 'rgba(255,255,255,0.75)';
-    ctx.lineWidth = Math.max(2, S * 0.035);
-    ctx.setLineDash([S * 0.05, S * 0.05]);
-    ctx.beginPath();
-    ctx.ellipse(cx, cy + S * 0.16, S * 0.18, S * 0.09, 0, 0, TAU);
-    ctx.stroke();
-    ctx.setLineDash([]);
-    // post + ray gun (top right), aimed down-left at the cat
-    post(ctx, cx + S * 0.38, cy + S * 0.28, cy - S * 0.3, S * 0.7);
-    ctx.save();
-    ctx.translate(cx + S * 0.34, cy - S * 0.36);
-    ctx.rotate(Math.PI * 0.78 + (u >= 0 ? Math.sin(u * 40) * 0.06 : 0));
-    ctx.fillStyle = '#5fc77a';
-    ctx.strokeStyle = OUTLINE;
-    ctx.lineWidth = lw;
-    rr(ctx, -S * 0.1, -S * 0.07, S * 0.26, S * 0.14, S * 0.06);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = '#d7ffe0';
-    ctx.beginPath();
-    ctx.arc(S * 0.18, 0, S * 0.055, 0, TAU);
-    ctx.fill();
-    ctx.stroke();
-    ctx.restore();
-    if (u >= 0 && u < 0.85) {
-        ctx.strokeStyle = 'rgba(90,220,120,0.8)';
-        ctx.lineWidth = Math.max(1.5, S * 0.03);
-        for (let i = 0; i < 3; i++) {
-            const k = (u * 4 + i / 3) % 1;
-            ctx.beginPath();
-            ctx.ellipse(cx + S * (0.2 - k * 0.2), cy - S * (0.25 - k * 0.3), S * 0.06 * (1 + k), S * 0.04 * (1 + k), 0, 0, TAU);
-            ctx.stroke();
-        }
-    }
-    ctx.fillStyle = '#2f8f4a';
-    ctx.font = `900 ${S * 0.15}px ui-rounded, "Arial Rounded MT Bold", sans-serif`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('−1', cx - S * 0.3, cy - S * 0.3);
-}
-
-/**
- * Fan: a round desk fan on the plate's back edge, blowing where the arrow points. Blades spin
- * (fast while busy), with wind streaks in front.
- */
-function drawFan(ctx: CanvasRenderingContext2D, cx: number, cy: number, S: number, m: MachineLook): void {
-    const u = busyU(m, 'fan');
-    const lw = lwOf(S);
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.rotate((m.dir * Math.PI) / 2);
-    // wind streaks along the arrow
-    const flow = (m.t * (u >= 0 ? 3 : 0.8)) % 1;
-    ctx.strokeStyle = u >= 0 ? 'rgba(255,255,255,0.95)' : 'rgba(255,255,255,0.7)';
-    ctx.lineWidth = Math.max(1.5, S * 0.03);
-    for (const [oy, ph] of [
-        [-0.16, 0],
-        [0, 0.33],
-        [0.16, 0.66],
-    ]) {
-        const k = (flow + ph) % 1;
-        const x0 = -S * 0.05 + k * S * 0.35;
-        ctx.beginPath();
-        ctx.moveTo(x0, oy * S);
-        ctx.quadraticCurveTo(x0 + S * 0.06, oy * S - S * 0.04, x0 + S * 0.12, oy * S);
-        ctx.stroke();
-    }
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.moveTo(S * 0.45, 0);
-    ctx.lineTo(S * 0.33, -S * 0.1);
-    ctx.lineTo(S * 0.33, S * 0.1);
-    ctx.closePath();
-    ctx.fill();
-    // fan head at the back (seen side-on): cage + blades
-    ctx.translate(-S * 0.26, 0);
-    ctx.fillStyle = '#e9f6ff';
-    ctx.strokeStyle = OUTLINE;
-    ctx.lineWidth = lw;
-    ctx.beginPath();
-    ctx.ellipse(0, 0, S * 0.09, S * 0.26, 0, 0, TAU);
-    ctx.fill();
-    ctx.stroke();
-    const spin = m.t * (u >= 0 ? 40 : 6);
-    ctx.fillStyle = '#5aa9e6';
-    for (let i = 0; i < 3; i++) {
-        const a = spin + (i * TAU) / 3;
-        ctx.beginPath();
-        ctx.ellipse(0, Math.sin(a) * S * 0.12, S * 0.05, S * 0.09 * Math.abs(Math.cos(a)) + S * 0.02, 0, 0, TAU);
-        ctx.fill();
-    }
-    ctx.fillStyle = '#3d78b8';
-    ctx.beginPath();
-    ctx.arc(0, 0, S * 0.035, 0, TAU);
-    ctx.fill();
-    ctx.restore();
-}
-
-/**
  * Teleporter: a swirling portal ring on the plate in its pair's colour, with the pair number.
  * Flashes when a cat goes in or out.
  */
@@ -974,8 +605,12 @@ function drawTeleporter(ctx: CanvasRenderingContext2D, cx: number, cy: number, S
     const col = PORTAL_COLORS[(m.pair ?? 0) % PORTAL_COLORS.length];
     const lw = lwOf(S);
     const pulse = u >= 0 ? Math.sin(u * Math.PI) : 0;
-    const rx = S * (0.34 + pulse * 0.05);
-    const ry = S * (0.26 + pulse * 0.04);
+    const rx = S * (0.36 + pulse * 0.05);
+    const ry = S * (0.27 + pulse * 0.04);
+    ctx.fillStyle = 'rgba(90,55,30,0.15)';
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + S * 0.1, rx + S * 0.06, ry + S * 0.04, 0, 0, TAU);
+    ctx.fill();
     ctx.fillStyle = '#2a1f3d';
     ctx.strokeStyle = col;
     ctx.lineWidth = S * 0.07;
@@ -1027,71 +662,6 @@ function drawTeleporter(ctx: CanvasRenderingContext2D, cx: number, cy: number, S
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(String((m.pair ?? 0) + 1), cx + S * 0.33, cy - S * 0.29);
-}
-
-/**
- * Fluffifier (open grooming station): a hair dryer on a post blowing down at the plate and a big
- * brush on the other side; pink fluff puffs while busy.
- */
-function drawFluff(ctx: CanvasRenderingContext2D, cx: number, cy: number, S: number, m: MachineLook): void {
-    const u = busyU(m, 'fluff');
-    const lw = lwOf(S);
-    // fluffy rug on the plate
-    ctx.fillStyle = '#fff0f7';
-    ctx.strokeStyle = 'rgba(214,120,170,0.6)';
-    ctx.lineWidth = Math.max(1, S * 0.02);
-    ctx.beginPath();
-    for (let i = 0; i <= 16; i++) {
-        const a = (i / 16) * TAU;
-        const r = S * (0.26 + (i % 2 ? 0.035 : 0));
-        const x = cx + Math.cos(a) * r;
-        const y = cy + S * 0.13 + Math.sin(a) * r * 0.5;
-        if (i === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-    }
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    // hair dryer on a post (left)
-    post(ctx, cx - S * 0.38, cy + S * 0.28, cy - S * 0.3, S * 0.7);
-    ctx.save();
-    ctx.translate(cx - S * 0.32, cy - S * 0.36);
-    ctx.rotate(0.5 + (u >= 0 ? Math.sin(m.t * 30) * 0.08 : 0));
-    ctx.fillStyle = '#ff8fc0';
-    ctx.strokeStyle = OUTLINE;
-    ctx.lineWidth = lw;
-    rr(ctx, -S * 0.08, -S * 0.08, S * 0.24, S * 0.16, S * 0.07);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = '#ffd6ea';
-    rr(ctx, S * 0.14, -S * 0.06, S * 0.07, S * 0.12, S * 0.02);
-    ctx.fill();
-    ctx.stroke();
-    ctx.restore();
-    // brush (right)
-    ctx.save();
-    ctx.translate(cx + S * 0.36, cy - S * 0.12);
-    ctx.rotate(-0.35 + (u >= 0 ? Math.sin(m.t * 24) * 0.3 : 0));
-    ctx.fillStyle = '#c98a5a';
-    ctx.strokeStyle = OUTLINE;
-    ctx.lineWidth = lw;
-    rr(ctx, -S * 0.04, -S * 0.26, S * 0.08, S * 0.2, S * 0.03);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = '#ffe2b0';
-    rr(ctx, -S * 0.08, -S * 0.08, S * 0.16, S * 0.2, S * 0.05);
-    ctx.fill();
-    ctx.stroke();
-    ctx.restore();
-    if (u >= 0 && u < 0.8) {
-        ctx.fillStyle = 'rgba(255,190,225,0.85)';
-        for (let i = 0; i < 4; i++) {
-            const k = (u * 3 + i / 4) % 1;
-            ctx.beginPath();
-            ctx.arc(cx - S * 0.18 + k * S * 0.2, cy - S * 0.22 + k * S * 0.25, S * (0.03 + 0.02 * k), 0, TAU);
-            ctx.fill();
-        }
-    }
 }
 
 // ---------------------------------------------------------------- previews / markers

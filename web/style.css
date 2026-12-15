@@ -65,11 +65,13 @@ button {
     display: flex;
     align-items: center;
     gap: 8px;
-    min-height: 44px;
+    height: 46px;
+    flex: none;
 }
 
 #title {
     flex: 1;
+    min-width: 0;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -87,6 +89,9 @@ button {
 #title b {
     font-size: 21px;
     font-weight: 900;
+    /* one line always (the header keeps its height); long names shrink to fit */
+    white-space: nowrap;
+    max-width: 100%;
 }
 
 .iconBtn {
@@ -115,6 +120,11 @@ button {
     border-radius: 18px;
     padding: 6px 8px;
     box-shadow: 0 4px 0 var(--edge-dark), inset 0 0 0 3px var(--edge);
+    /* fixed height: the board below must be the same size on every level */
+    box-sizing: border-box;
+    height: 92px;
+    flex: none;
+    overflow: hidden;
 }
 
 .orderIn {
@@ -240,10 +250,19 @@ button {
 #hint {
     text-align: center;
     font-weight: 800;
-    font-size: 14px;
+    font-size: 13.5px;
+    line-height: 1.2;
     color: var(--ink-soft);
-    min-height: 18px;
     padding: 0 8px;
+    /* always two lines tall, so the board never moves between levels */
+    flex: none;
+    height: 33px;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
+    align-content: center;
 }
 
 /* ------------------------------------------------------------ board */
@@ -256,7 +275,8 @@ button {
 
 #board {
     position: absolute;
-    inset: 0;
+    top: 0;
+    left: 0;
     display: block;
     touch-action: none;
 }
@@ -440,14 +460,16 @@ button {
     position: relative;
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 6px;
 }
 
 #tray {
     display: flex;
-    gap: 8px;
+    gap: 7px;
     justify-content: center;
     transition: opacity 0.2s;
+    height: 74px;
+    flex: none;
 }
 
 body.running #tray {
@@ -457,12 +479,15 @@ body.running #tray {
 .trayCard {
     position: relative;
     flex: 0 1 92px;
-    min-width: 66px;
+    min-width: 58px;
     display: flex;
     flex-direction: column;
     align-items: center;
-    padding: 4px 4px 6px;
+    padding: 4px 3px 5px;
     border-radius: 16px;
+    box-sizing: border-box;
+    height: 74px;
+    justify-content: flex-start;
     background: var(--paper);
     box-shadow: 0 4px 0 var(--edge-dark), inset 0 0 0 2.5px var(--edge), inset 0 5px 0 var(--accent);
     touch-action: none;
@@ -474,10 +499,12 @@ body.running #tray {
 }
 
 .trayCard .name {
-    font-size: 11px;
+    font-size: 10.5px;
     font-weight: 900;
     line-height: 1.05;
     text-align: center;
+    overflow: hidden;
+    max-height: 2.1em;
 }
 
 .trayCard .count {
@@ -532,10 +559,12 @@ body.running #tray {
     animation-delay: 0.45s;
 }
 
+/* Bottom bar: undo/reset on the left, the paw dead centre, speed on the right. */
 #controls {
-    display: flex;
-    gap: 8px;
-    align-items: flex-end;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    gap: 4px;
+    align-items: end;
     position: relative;
     z-index: 2;
 }
@@ -574,11 +603,24 @@ body.running #tray {
 }
 
 /* ---- the signature paw PLAY button ---- */
+.ctlSide {
+    display: flex;
+    gap: 5px;
+    align-items: flex-end;
+}
+
+.ctlSide .ctl {
+    width: 50px;
+}
+
+.ctlSide.right {
+    justify-content: flex-end;
+}
+
 .paw {
-    flex: 1;
-    min-width: 96px;
-    height: 92px;
-    margin-top: -12px; /* the toes peek up a little */
+    width: 124px;
+    height: 114px;
+    margin-top: -6px; /* the toes reach into the gap, never over a tray card */
     padding: 0;
     background: none;
     box-shadow: none;
@@ -592,8 +634,8 @@ body.running #tray {
 }
 
 .paw svg {
-    width: 100px;
-    height: 94px;
+    width: 120px;
+    height: 113px;
     overflow: visible;
     transform-origin: 50% 85%;
     transition: transform 0.08s ease-out;
@@ -689,7 +731,7 @@ body.running #tray {
 }
 
 #controls .ctl {
-    height: 60px;
+    height: 54px;
     align-self: flex-end;
 }
 
@@ -978,16 +1020,27 @@ body.running #tray {
         height: 38px !important;
     }
     .trayCard canvas {
-        width: 42px !important;
-        height: 42px !important;
+        width: 38px !important;
+        height: 38px !important;
+    }
+    #order {
+        height: 80px;
+    }
+    #tray,
+    .trayCard {
+        height: 68px;
+    }
+    .trayCard .name {
+        font-size: 9.5px;
     }
     .paw {
-        height: 80px;
-        margin-top: -8px;
+        width: 108px;
+        height: 98px;
+        margin-top: -6px;
     }
     .paw svg {
-        width: 86px;
-        height: 81px;
+        width: 104px;
+        height: 98px;
     }
 }
 
@@ -1008,8 +1061,16 @@ body.running #tray {
 }
 
 #order.compact .orderBoxes {
-    flex-wrap: wrap;
     gap: 4px;
+    justify-content: flex-start;
+    overflow-x: auto;
+    scrollbar-width: none;
+}
+
+#order.compact .orderBox .tag {
+    position: absolute;
+    left: -3px;
+    top: -3px;
 }
 
 #order.compact .orderBox {

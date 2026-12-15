@@ -89,8 +89,18 @@ export class BoardView {
     readonly canvas: HTMLCanvasElement;
     private ctx: CanvasRenderingContext2D;
     readonly fx = new Fx();
-    /** Tile size in CSS px. */
+    /**
+     * Sprite size in CSS px (cats, machines, effects): the smaller side of a tile. Tiles may be a
+     * little taller than wide (or wider than tall): the board always fills the same frame on screen
+     * and each level's grid is stretched to it, so positions use Sx / Sy and sprites use S.
+     */
     S = 60;
+    /** Tile width and height in CSS px. */
+    Sx = 60;
+    Sy = 60;
+    /** Gutter around the board (door mats, overhanging sprites), CSS px. */
+    gutter = 28;
+    gutterY = 28;
     /** Top-left of tile (0, 0) in CSS px. */
     ox = 0;
     oy = 0;
@@ -112,37 +122,52 @@ export class BoardView {
     }
 
     /** Fit the board into the canvas' CSS size. */
-    layout(board: Board, cssW: number, cssH: number): void {
+    layout(board: Board, cssW: number, cssH: number, bleed = 0): void {
         this.dpr = Math.min(3, window.devicePixelRatio || 1);
         this.cssW = cssW;
         this.cssH = cssH;
         this.canvas.width = Math.round(cssW * this.dpr);
         this.canvas.height = Math.round(cssH * this.dpr);
-        const sides = new Set<string>(board.doors.filter((d) => !d.isPad).map((d) => d.side ?? ""));
-        const m = (side: string) => (sides.has(side) ? 1.05 : 0.32);
-        const mL = m('left');
-        const mR = m('right');
-        const mT = Math.max(m('top'), 0.85); // frames, cats and flying cats overhang the top row
-        const mB = m('bottom');
-        const S = Math.min(cssW / (board.w + mL + mR), cssH / (board.h + mT + mB), 96);
-        this.S = Math.floor(S);
-        this.ox = Math.round((cssW - this.S * (board.w + mL + mR)) / 2 + mL * this.S);
-        this.oy = Math.round((cssH - this.S * (board.h + mT + mB)) / 2 + mT * this.S);
+        // The frame is the same for every level on a given screen: the whole board area minus a
+        // fixed gutter. Only the number of tiles inside it changes from level to level.
+        const gy = Math.round(Math.min(44, Math.max(24, (cssW - bleed * 2) * 0.075)));
+        const g = gy + bleed;
+        this.gutter = g;
+        this.gutterY = gy;
+        const fw = cssW - g * 2;
+        const fh = cssH - gy - Math.round(gy * 0.75);
+        let sx = fw / board.w;
+        let sy = fh / board.h;
+        // Tiles may stretch so the frame stays the same on every level; only past this (very short
+        // or very wide screens) is the excess shared out as a margin instead.
+        const MAX_RATIO = 1.6;
+        if (sy > sx * MAX_RATIO) sy = sx * MAX_RATIO;
+        if (sx > sy * MAX_RATIO) sx = sy * MAX_RATIO;
+        this.Sx = sx;
+        this.Sy = sy;
+        this.S = Math.floor(Math.min(sx, sy));
+        this.ox = Math.round(g + (fw - sx * board.w) / 2);
+        this.oy = Math.round(gy + (fh - sy * board.h) / 2);
     }
 
     cellCenter(x: number, y: number): { x: number; y: number } {
-        return { x: this.ox + (x + 0.5) * this.S, y: this.oy + (y + 0.5) * this.S };
+        return { x: this.ox + (x + 0.5) * this.Sx, y: this.oy + (y + 0.5) * this.Sy };
+    }
+
+    /** Screen offset for a step of k tiles in direction dir. */
+    step(dir: Dir, k: number): { x: number; y: number } {
+        return { x: DX[dir] * this.Sx * k, y: DY[dir] * this.Sy * k };
     }
 
     cellAt(px: number, py: number, board: Board): { x: number; y: number } | null {
-        const x = Math.floor((px - this.ox) / this.S);
-        const y = Math.floor((py - this.oy) / this.S);
+        const x = Math.floor((px - this.ox) / this.Sx);
+        const y = Math.floor((py - this.oy) / this.Sy);
         return board.inside(x, y) ? { x, y } : null;
     }
 
     /** Ground point (where a cat's feet go) for tile coordinates (may be fractional / off-board). */
     ground(x: number, y: number): { x: number; y: number } {
-        return { x: this.ox + (x + 0.5) * this.S, y: this.oy + (y + 0.5) * this.S + this.S * 0.22 };
+        return { x: this.ox + (x + 0.5) * this.Sx, y: this.oy + (y + 0.5) * this.Sy + this.S * 0.22 };
     }
 
     // ------------------------------------------------------------------ frame
@@ -162,8 +187,8 @@ export class BoardView {
         // ---- table + floor (one open surface + a soft chalk grid while building) ----
         const bx = this.ox;
         const by = this.oy;
-        const bw = board.w * S;
-        const bh = board.h * S;
+        const bw = board.w * this.Sx;
+        const bh = board.h * this.Sy;
         ctx.fillStyle = 'rgba(120,70,35,0.18)';
         rr(ctx, bx - S * 0.2, by - S * 0.2 + S * 0.1, bw + S * 0.4, bh + S * 0.4, S * 0.28);
         ctx.fill();
@@ -179,7 +204,7 @@ export class BoardView {
         drawFloor(ctx, bx, by, bw, bh, S);
         const gridTarget = playing ? 0 : st.preview || st.dragging ? 1.8 : 1;
         this.gridA += (gridTarget - this.gridA) * (1 - Math.exp(-dt * (gridTarget === 0 ? 5 : 9)));
-        if (this.gridA > 0.02) drawGrid(ctx, bx, by, board.w, board.h, S, this.gridA);
+        if (this.gridA > 0.02) drawGrid(ctx, bx, by, board.w, board.h, this.Sx, this.Sy, this.gridA);
         for (let y = 0; y < board.h; y++) {
             for (let x = 0; x < board.w; x++) {
                 if (board.tiles[y][x] === 'puddle') {
@@ -196,7 +221,10 @@ export class BoardView {
             if (d.isPad) {
                 const pc = this.cellCenter(d.ox, d.oy);
                 drawStartPad(ctx, pc.x, pc.y, S, PAD_COLORS[di % PAD_COLORS.length]);
-            } else drawDoor(ctx, c.x - DX[d.dir] * S * 0.5, c.y - DY[d.dir] * S * 0.5, d.dir, S, st.time);
+            } else {
+                const e = this.step(d.dir, -0.5);
+                drawDoor(ctx, c.x + e.x, c.y + e.y, d.dir, S, st.time, Math.min(S * 0.95, this.gutter + S * 0.12));
+            }
             if (st.preview && !playing) {
                 ctx.save();
                 ctx.strokeStyle = 'rgba(217,147,74,0.7)';
@@ -260,12 +288,20 @@ export class BoardView {
             const first = st.sim && playing ? st.sim.cats.find((c) => c.parent === null && c.moves[0]?.fx === door.ox && c.moves[0]?.fy === door.oy && c.t0 > st.runT) : null;
             const waiting = !playing ? door.cats[0] : first ? first.moves[0].attrs : null;
             if (!waiting) return;
-            const g = this.ground(door.ox, door.oy);
+            let g = this.ground(door.ox, door.oy);
+            if (!door.isPad) {
+                const e = this.step(door.dir, -0.5);
+                const c = this.ground(door.x, door.y);
+                // as far out as fits: the whole cat stays on screen, overlapping the frame if needed
+                const room = door.dir === 0 || door.dir === 2 ? this.gutter - S * 0.45 : door.dir === 1 ? this.gutterY - S * 0.55 : this.gutterY * 0.75 - S * 0.3;
+                const out = Math.max(0, Math.min(S * 0.38, room));
+                g = { x: c.x + e.x - DX[door.dir] * out, y: c.y + e.y - DY[door.dir] * out };
+            }
             const poke = st.doorPoke[di] ?? 99;
             const hop = poke < 0.4 ? Math.sin((poke / 0.4) * Math.PI) * S * 0.25 : 0;
             const d: CatDraw = {
                 ...this.baseDraw(di * 3.1),
-                x: g.x + DX[door.dir] * S * 0.12,
+                x: g.x + (door.isPad ? DX[door.dir] * S * 0.12 : 0),
                 y: g.y,
                 lift: hop,
                 attrs: waiting,
@@ -805,8 +841,8 @@ export class BoardView {
                 const g = this.ground(m.fx, m.fy);
                 const reach = m.kind === 'bump' ? 0.42 : 0.36;
                 const k = u < 0.35 ? u / 0.35 : 1 - (u - 0.35) / 0.65;
-                base.x = g.x + DX[m.dir] * S * reach * k;
-                base.y = g.y + DY[m.dir] * S * reach * k;
+                base.x = g.x + DX[m.dir] * this.Sx * reach * k;
+                base.y = g.y + DY[m.dir] * this.Sy * reach * k;
                 base.lift = u > 0.35 ? Math.sin(((u - 0.35) / 0.65) * Math.PI) * S * 0.25 : 0;
                 base.squash = u > 0.3 && u < 0.45 ? 0.22 : 0;
                 base.bob = u < 0.35 ? Math.abs(Math.sin(u * TAU)) : 0;
@@ -921,7 +957,7 @@ export class BoardView {
                 const v = easeOut((u - 0.45) / 0.55);
                 const copy = this.curSim?.cats.find((c) => c.parent === tr.id && Math.abs(c.t0 - m.t1) < 1e-6);
                 const dirA = next?.dir ?? m.dir;
-                const spread = (dir: Dir) => ({ x: g.x + DX[dir] * S * SPLIT * v, y: g.y + DY[dir] * S * SPLIT * v });
+                const spread = (dir: Dir) => ({ x: g.x + DX[dir] * this.Sx * SPLIT * v, y: g.y + DY[dir] * this.Sy * SPLIT * v });
                 const face = (dir: Dir, f: 1 | -1): 1 | -1 => (dir === 2 ? -1 : dir === 0 ? 1 : f);
                 const out = [{ d: { ...base, ...spread(dirA), mood: 'confused' as Mood, facing: face(dirA, base.facing), squash: 0.15 * (1 - v) } }];
                 if (copy?.moves[0]) {
