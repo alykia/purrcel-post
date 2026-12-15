@@ -578,6 +578,8 @@ export function catPreviewCanvas(attrs: CatAttrs, px: number, mood: Mood | null 
     const ctx = c.getContext('2d')!;
     ctx.scale(dpr, dpr);
     // Large cats fill the slot; smaller ones are drawn to scale so size reads at a glance.
-    drawCat(ctx, px / 2, px * 0.93, px * 0.95, attrs, { mood, time: 0.5, seed: 1 });
+    // Sized so a large fluffy cat (tail included) fits, nudged right because the tail sticks out left.
+    const S = px * 0.8;
+    drawCat(ctx, px / 2 + S * 0.11, px * 0.93, S, attrs, { mood, time: 0.5, seed: 1 });
     return c;
 }

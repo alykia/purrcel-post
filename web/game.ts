@@ -179,14 +179,21 @@ export class Game {
         if (this.done.has(CAMPAIGN_LENGTH)) this.pregenerate(n + 1);
     }
 
+    /** Where the canvas sits relative to the board area (it bleeds out a little). */
+    private canvasOff = { x: 0, y: 0 };
+
     private relayout(): void {
         const r = this.wrap.getBoundingClientRect();
         // The canvas bleeds into the page's side padding so cats at the doors are never cut off.
+        // It also reaches up over the hint line, so tall cats waiting at a top door keep their ears.
         const bleed = Math.max(0, Math.min(10, (window.innerWidth - r.width) / 2));
+        const bleedTop = Math.max(0, Math.min(36, r.top - $('hint').getBoundingClientRect().top));
+        this.canvasOff = { x: bleed, y: bleedTop };
         this.canvas.style.left = `${-bleed}px`;
+        this.canvas.style.top = `${-bleedTop}px`;
         this.canvas.style.width = `${r.width + bleed * 2}px`;
-        this.canvas.style.height = `${r.height}px`;
-        this.view.layout(this.board, r.width + bleed * 2, r.height, bleed);
+        this.canvas.style.height = `${r.height + bleedTop}px`;
+        this.view.layout(this.board, r.width + bleed * 2, r.height + bleedTop, bleed, bleedTop);
         this.placeToolbar();
     }
 
@@ -459,7 +466,9 @@ export class Game {
     private placeToolbar(): void {
         const p = this.selected;
         if (!p || this.toolbar.classList.contains('hidden')) return;
-        const c = this.view.cellCenter(p.x, p.y);
+        // canvas coordinates -> board-area (wrap) coordinates
+        const cc = this.view.cellCenter(p.x, p.y);
+        const c = { x: cc.x - this.canvasOff.x, y: cc.y - this.canvasOff.y };
         const S = this.view.S;
         const w = this.toolbar.offsetWidth;
         const h = this.toolbar.offsetHeight;

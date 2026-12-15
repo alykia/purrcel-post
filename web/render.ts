@@ -122,7 +122,7 @@ export class BoardView {
     }
 
     /** Fit the board into the canvas' CSS size. */
-    layout(board: Board, cssW: number, cssH: number, bleed = 0): void {
+    layout(board: Board, cssW: number, cssH: number, bleed = 0, bleedTop = 0): void {
         this.dpr = Math.min(3, window.devicePixelRatio || 1);
         this.cssW = cssW;
         this.cssH = cssH;
@@ -133,9 +133,9 @@ export class BoardView {
         const gy = Math.round(Math.min(44, Math.max(24, (cssW - bleed * 2) * 0.075)));
         const g = gy + bleed;
         this.gutter = g;
-        this.gutterY = gy;
+        this.gutterY = gy + bleedTop;
         const fw = cssW - g * 2;
-        const fh = cssH - gy - Math.round(gy * 0.75);
+        const fh = cssH - bleedTop - gy - Math.round(gy * 0.75);
         let sx = fw / board.w;
         let sy = fh / board.h;
         // Tiles may stretch so the frame stays the same on every level; only past this (very short
@@ -147,7 +147,7 @@ export class BoardView {
         this.Sy = sy;
         this.S = Math.floor(Math.min(sx, sy));
         this.ox = Math.round(g + (fw - sx * board.w) / 2);
-        this.oy = Math.round(gy + (fh - sy * board.h) / 2);
+        this.oy = Math.round(bleedTop + gy + (fh - sy * board.h) / 2);
     }
 
     cellCenter(x: number, y: number): { x: number; y: number } {
@@ -293,8 +293,13 @@ export class BoardView {
                 const e = this.step(door.dir, -0.5);
                 const c = this.ground(door.x, door.y);
                 // as far out as fits: the whole cat stays on screen, overlapping the frame if needed
-                const room = door.dir === 0 || door.dir === 2 ? this.gutter - S * 0.45 : door.dir === 1 ? this.gutterY - S * 0.55 : this.gutterY * 0.75 - S * 0.3;
-                const out = Math.max(0, Math.min(S * 0.38, room));
+                const room =
+                    door.dir === 0 || door.dir === 2
+                        ? this.gutter - S * 0.72 // tails stick out up to 0.7 S behind a large cat
+                        : door.dir === 1
+                          ? this.gutterY + S * 0.22 - S * 0.9 // top door: keep the ears on screen
+                          : this.gutterY * 0.75 - S * 0.3;
+                const out = Math.max(-S * 0.15, Math.min(S * 0.38, room)); // may nudge onto the board edge
                 g = { x: c.x + e.x - DX[door.dir] * out, y: c.y + e.y - DY[door.dir] * out };
             }
             const poke = st.doorPoke[di] ?? 99;
